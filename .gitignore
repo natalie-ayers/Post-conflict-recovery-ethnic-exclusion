@@ -1,0 +1,11 @@
+# Python virtual environment
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+
+# Data: ignore everything except Word documents (notes, documentation)
+# PDFs (codebooks, dataset documentation) are excluded to keep git history small
+data/**
+!data/**/
+!data/**/*.doc
+!data/**/*.docx
