@@ -562,14 +562,14 @@ def load_cropmask(ee, project, epoch, folder=None):
         info = ee.data.getAsset(asset)
     except Exception:
         raise SystemExit(f"{asset} not found: run `grid-cropmask` first and wait for it to finish.")
-    # The uploaded assets carry their own sinusoidal WKT, not MODIS's SR-ORG:6974. Left on that projection, the
-    # cropland weights and the MODIS bands are averaged onto the grid on different native grids and cropland EVI
-    # comes out wrong in partly cloudy cells (Kenya 2014: mean error ~165 EVI units vs exact native values, some
-    # above any input pixel). On the MODIS projection both cropland methods match native values to edge-pixel noise.
-    # Assets saved on the exact MODIS grid (crs SR-ORG:6974) need no per-task reprojection.
-    if info.get("bands", [{}])[0].get("grid", {}).get("crsCode") == "SR-ORG:6974":
-        return ee.Image(asset).divide(100)
-    return ee.Image(asset).divide(100).reproject(modis_projection(ee))
+    # The uploaded assets carry their own sinusoidal WKT, not MODIS's SR-ORG:6974. Every product of cropfrac with a
+    # MODIS band must therefore put the MODIS image FIRST (good.multiply(cropfrac), not cropfrac.multiply(good)):
+    # Earth Engine gives a product the first operand's grid. With cropfrac first, the cropland weights were averaged
+    # onto the 5 km grid from the asset's grid and the MODIS bands from MODIS's, and cropland EVI came out wrong in
+    # partly cloudy cells (Kenya 2014: mean error ~165 EVI units vs exact native values). An explicit
+    # .reproject(MODIS) gave correct values but fails on global exports ("Reprojection output too large" at high
+    # latitudes), so the operand order does the job instead (no size limit).
+    return ee.Image(asset).divide(100)
 
 
 def grid_cropland(args):
@@ -627,13 +627,13 @@ def modis_crop(ee, img, cropfrac, ndvi):
     good = img.select("SummaryQA").lte(1)
     crop_good = good.And(cropfrac.gt(CROPLAND["frac_min"]))
     vi = img.select(["EVI", "NDVI"] if ndvi else ["EVI"])
-    w = cropfrac.updateMask(good)  # weights on good pixels only
+    w = good.multiply(cropfrac).updateMask(good)  # weights on good pixels only (MODIS first: see load_cropmask)
     w_mean = to_grid(w)  # mean weight over the cell's good pixels
     evi_w = to_grid(img.select("EVI").multiply(w)).divide(w_mean)  # = sum(w*EVI) / sum(w)
     # Sum of weights over the cell = area-weighted mean over *all* of the cell's MODIS pixels, with water, no-data and
     # bad-QA pixels counted as 0, times the pixels per cell. (reduceResolution with Reducer.sum() is not usable here:
     # Earth Engine returns ~0/1 values with area weighting.)
-    w_sum = to_grid(cropfrac.multiply(good).unmask(0)).multiply(MODIS_PX_PER_CELL)
+    w_sum = to_grid(good.multiply(cropfrac).unmask(0)).multiply(MODIS_PX_PER_CELL)
     return ee.Image.cat(
         to_grid(vi.updateMask(crop_good)).rename(["evi_crop", "ndvi_crop"] if ndvi else ["evi_crop"]),
         to_grid(crop_good.unmask(0)).multiply(100).rename("crop_good_pct"),  # % of the whole cell (water = 0)
@@ -664,7 +664,7 @@ def modis_cropw(ee, img, cropfrac):
     average serves both bands.
     """
     good = img.select("SummaryQA").lte(1)
-    wg = cropfrac.multiply(good).unmask(0)
+    wg = good.multiply(cropfrac).unmask(0)  # MODIS first, so wg is on the MODIS grid (see load_cropmask)
     ew = img.select("EVI").multiply(wg).unmask(0)
     w_all = to_grid(wg)
     return ee.Image.cat(
@@ -690,12 +690,12 @@ def modis_combined(ee, img, masks, ndvi):
              img.select("DayOfYear").updateMask(good).rename("doy")]
     for e, frac in masks.items():
         crop_good = good.And(frac.gt(CROPLAND["frac_min"]))
-        w = frac.updateMask(good)
+        w = good.multiply(frac).updateMask(good)  # MODIS first (see load_cropmask)
         parts += [evi.updateMask(crop_good).rename(f"c{e}_evi_crop")]
         if ndvi:
             parts += [ndvi_b.updateMask(crop_good).rename(f"c{e}_ndvi_crop")]
         parts += [crop_good.unmask(0).rename(f"c{e}_cg"), w.rename(f"c{e}_w"),
-                  evi.multiply(w).rename(f"c{e}_ew"), frac.multiply(good).unmask(0).rename(f"c{e}_ws")]
+                  evi.multiply(w).rename(f"c{e}_ew"), good.multiply(frac).unmask(0).rename(f"c{e}_ws")]
     g = to_grid(ee.Image.cat(parts))  # keep native types: same values as the per-quantity version
     out = [g.select(["evi", "ndvi"]), g.select("good").multiply(100).rename("good_pct"), g.select("doy")]
     for e in masks:
