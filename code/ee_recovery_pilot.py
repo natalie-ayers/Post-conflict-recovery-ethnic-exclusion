@@ -80,7 +80,9 @@ GRID MODE (5 km equal-area cells; replaces zone tables for the main analysis)
                                         evi_cropw      cropland-weighted mean, w = pixel cropland share, good pixels
                                         cropw_sum      sum of w over good pixels (effective cropland pixels) x 10
                                         (ndvi_crop only with --ndvi-crop)
-    grid_viirs_vcmsl_<year>           2014-2025 (VCMSL starts Jan 2014), land only, unmasked: avg_rad, cf_cvg, good_pct
+    grid_viirs_vcmsl_<year>           2014-2025 (VCMSL starts Jan 2014), unmasked: avg_rad, cf_cvg, good_pct. Exported
+                                      with ocean cells; blank them locally with code/mask_viirs_land.py.
+  MODIS unmasked bands are evi, good_pct, doy; --ndvi adds ndvi (kept for a later robustness run).
   If a task fails with a memory error, rerun it with --parts 2 (half-years) or more.
   Test one year first, then check file sizes in Drive and run time / EECU use:
      python code/ee_recovery_pilot.py grid-cropmask --project recovery-ethnic-exclusion
@@ -498,8 +500,11 @@ def epoch_data_years(epoch):
     return list(range(ev[0] - EPOCH_PAD[0], ev[-1] + EPOCH_PAD[1] + 1)) if ev else []
 
 
-def cropmask_asset(project, epoch):
-    return f"projects/{project}/assets/glad_modis250/cropfrac_{epoch}"
+CROPMASK_FOLDER = "glad_modis250"
+
+
+def cropmask_asset(project, epoch, folder=None):
+    return f"projects/{project}/assets/{folder or CROPMASK_FOLDER}/cropfrac_{epoch}"
 
 
 def modis_projection(ee):
@@ -548,14 +553,21 @@ def load_crop_cells(ee, project, min_pct):
     return ee.Image(asset).gte(min_pct)
 
 
-def load_cropmask(ee, project, epoch):
-    """Cropland share (0-1) of each MODIS pixel for a GLAD epoch, from the step-0 asset."""
-    asset = cropmask_asset(project, epoch)
+def load_cropmask(ee, project, epoch, folder=None):
+    """Cropland share (0-1) of each MODIS pixel for a GLAD epoch, from the step-0 asset (folder: test override)."""
+    asset = cropmask_asset(project, epoch, folder)
     try:
-        ee.data.getAsset(asset)
+        info = ee.data.getAsset(asset)
     except Exception:
         raise SystemExit(f"{asset} not found: run `grid-cropmask` first and wait for it to finish.")
-    return ee.Image(asset).divide(100)
+    # The uploaded assets carry their own sinusoidal WKT, not MODIS's SR-ORG:6974. Left on that projection, the
+    # cropland weights and the MODIS bands are averaged onto the grid on different native grids and cropland EVI
+    # comes out wrong in partly cloudy cells (Kenya 2014: mean error ~165 EVI units vs exact native values, some
+    # above any input pixel). On the MODIS projection both cropland methods match native values to edge-pixel noise.
+    # Assets saved on the exact MODIS grid (crs SR-ORG:6974) need no per-task reprojection.
+    if info.get("bands", [{}])[0].get("grid", {}).get("crsCode") == "SR-ORG:6974":
+        return ee.Image(asset).divide(100)
+    return ee.Image(asset).divide(100).reproject(modis_projection(ee))
 
 
 def grid_cropland(args):
@@ -581,12 +593,17 @@ def grid_cropland(args):
     print(f"Started {desc} -> Drive folder '{args.drive_folder}'")
 
 
-def modis_vi(ee, img):
+def vi_bands(ndvi):
+    return ["evi", "ndvi"] if ndvi else ["evi"]
+
+
+def modis_vi(ee, img, ndvi=False):
+    """Unmasked bands: evi (+ ndvi with --ndvi), good_pct, doy. NDVI is off by default: the main analysis uses EVI only."""
     qa = img.select("SummaryQA")
     good = qa.lte(1)  # 0 good, 1 marginal; 2 snow/ice, 3 cloudy. Masked where no data (ocean)
-    vi = img.select(["EVI", "NDVI"])
+    vi = img.select(["EVI", "NDVI"] if ndvi else ["EVI"])
     return ee.Image.cat(
-        to_grid(vi.updateMask(good)).rename(["evi", "ndvi"]),
+        to_grid(vi.updateMask(good)).rename(vi_bands(ndvi)),
         to_grid(good).multiply(100).rename("good_pct"),
         to_grid(img.select("DayOfYear").updateMask(good)).rename("doy"),
     ).round().toInt16()
@@ -621,6 +638,41 @@ def modis_crop(ee, img, cropfrac, ndvi):
         evi_w.updateMask(w_mean.gt(0)).rename("evi_cropw"),
         w_sum.multiply(10).rename("cropw_sum"),
     ).round().toInt16()
+
+
+CROP_BANDS = {
+    "weighted": ["evi_cropw", "cropw_sum"],
+    "both": ["evi_crop", "crop_good_pct", "evi_cropw", "cropw_sum"],
+}
+
+
+def crop_band_names(which, ndvi):
+    b = list(CROP_BANDS[which])
+    if ndvi and which == "both":
+        b.insert(1, "ndvi_crop")
+    return b
+
+
+def modis_cropw(ee, img, cropfrac):
+    """Weighted cropland bands only (evi_cropw, cropw_sum), in two averaging steps instead of three.
+
+    With wg = cropfrac on good pixels and 0 elsewhere (bad QA, water, no data), averaged over *all* of the cell's
+    pixels: evi_cropw = mean(EVI * wg) / mean(wg) = sum(w * EVI) / sum(w) over good pixels, the same weighted mean as
+    modis_crop (the pixel set and area weights cancel in the ratio). mean(wg) x MODIS_PX_PER_CELL is cropw_sum, so one
+    average serves both bands.
+    """
+    good = img.select("SummaryQA").lte(1)
+    wg = cropfrac.multiply(good).unmask(0)
+    ew = img.select("EVI").multiply(wg).unmask(0)
+    w_all = to_grid(wg)
+    return ee.Image.cat(
+        to_grid(ew).divide(w_all).updateMask(w_all.gt(0)).rename("evi_cropw"),
+        w_all.multiply(MODIS_PX_PER_CELL * 10).rename("cropw_sum"),
+    ).round().toInt16()
+
+
+def crop_fn(ee, img, cropfrac, which, ndvi):
+    return modis_cropw(ee, img, cropfrac) if which == "weighted" else modis_crop(ee, img, cropfrac, ndvi)
 
 
 def modis_combined(ee, img, masks, ndvi):
@@ -685,14 +737,15 @@ def blocks_geometry(ee, polys):
     return ee.Geometry.MultiPolygon(coords, ee.Projection(GRID_WKT), False)
 
 
-def viirs(ee, img, land):
+def viirs(ee, img):
+    """No land mask in Earth Engine: ocean cells are blanked locally after download (code/mask_viirs_land.py)."""
     cvg = img.select("cf_cvg")
     good = cvg.gt(0)
     return ee.Image.cat(
         to_grid(img.select("avg_rad").updateMask(good)).rename("avg_rad"),
         to_grid(cvg.toFloat()).rename("cf_cvg"),
         to_grid(good).multiply(100).rename("good_pct"),
-    ).updateMask(land).toFloat()
+    ).toFloat()
 
 
 def grid_jobs(args):
@@ -725,7 +778,6 @@ def grid_jobs(args):
 
 def grid_extract(args):
     ee = init(args.project)
-    land = land_mask(ee)
     states = task_states(ee) if not args.force else {}
     suffix = f"_{args.tag}" if args.tag else ""
     region, window = None, {}
@@ -757,7 +809,7 @@ def grid_extract(args):
             continue
         meta = {"dataset": name, "collection": d["collection"], "year": year}
         if kind == "viirs":
-            per_date, fn = ["avg_rad", "cf_cvg", "good_pct"], (lambda img: viirs(ee, img, land))
+            per_date, fn = ["avg_rad", "cf_cvg", "good_pct"], (lambda img: viirs(ee, img))
             meta["units"] = {"avg_rad": "nW/cm2/sr"}
         elif epoch is None and args.evi_only:  # test only: a single averaged quantity
             per_date = ["evi"]
@@ -765,20 +817,23 @@ def grid_extract(args):
                   .rename("evi").round().toInt16())
             meta["scale"] = {"evi": VI_SCALE}
         elif epoch is None:
-            per_date, fn = ["evi", "ndvi", "good_pct", "doy"], (lambda img: modis_vi(ee, img))
-            meta["scale"] = {"evi": VI_SCALE, "ndvi": VI_SCALE}
+            per_date, fn = vi_bands(args.ndvi) + ["good_pct", "doy"], (lambda img: modis_vi(ee, img, args.ndvi))
+            meta["scale"] = {b: VI_SCALE for b in vi_bands(args.ndvi)}
         elif isinstance(epoch, tuple):
             # Combined file: MODIS is read once per task and used for the unmasked and every cropland band set
-            crop_b = ["evi_crop"] + (["ndvi_crop"] if args.ndvi_crop else []) + ["crop_good_pct", "evi_cropw", "cropw_sum"]
-            masks = {e: load_cropmask(ee, args.project, e) for e in epoch}
-            per_date = ["evi", "ndvi", "good_pct", "doy"] + [f"c{e}_{b}" for e in epoch for b in crop_b]
+            crop_b = crop_band_names(args.crop_bands, args.ndvi_crop)
+            masks = {e: load_cropmask(ee, args.project, e, args.cropmask_folder) for e in epoch}
+            per_date = vi_bands(args.ndvi) + ["good_pct", "doy"] + [f"c{e}_{b}" for e in epoch for b in crop_b]
+            meta["crop_bands"] = args.crop_bands
 
             if not args.onepass:  # one averaging step per quantity: measured cheaper than --onepass (Kenya 2014)
                 def fn(img, masks=masks, crop_b=crop_b):
-                    return ee.Image.cat([modis_vi(ee, img)] + [
-                        modis_crop(ee, img, m, args.ndvi_crop).rename([f"c{e}_{b}" for b in crop_b])
+                    return ee.Image.cat([modis_vi(ee, img, args.ndvi)] + [
+                        crop_fn(ee, img, m, args.crop_bands, args.ndvi_crop).rename([f"c{e}_{b}" for b in crop_b])
                         for e, m in masks.items()])
             else:
+                if args.crop_bands != "both" or not args.ndvi:
+                    raise SystemExit("--onepass only supports --crop-bands both --ndvi")
                 def fn(img, masks=masks):
                     return modis_combined(ee, img, masks, args.ndvi_crop)
             meta.update(cropland_epochs={str(e): epoch_event_years(e) for e in epoch},
@@ -789,11 +844,10 @@ def grid_extract(args):
                 cropfrac = load_cropland(ee, epoch).eq(1).unmask(0) \
                     .reduceResolution(ee.Reducer.mean(), maxPixels=1024).reproject(modis_projection(ee))
             else:
-                cropfrac = load_cropmask(ee, args.project, epoch)
-            per_date = ["evi_crop"] + (["ndvi_crop"] if args.ndvi_crop else []) + \
-                ["crop_good_pct", "evi_cropw", "cropw_sum"]
-            fn = (lambda img, m=cropfrac: modis_crop(ee, img, m, args.ndvi_crop))
-            meta.update(cropland_epoch=epoch, cropland_event_years=epoch_event_years(epoch),
+                cropfrac = load_cropmask(ee, args.project, epoch, args.cropmask_folder)
+            per_date = crop_band_names(args.crop_bands, args.ndvi_crop)
+            fn = (lambda img, m=cropfrac: crop_fn(ee, img, m, args.crop_bands, args.ndvi_crop))
+            meta.update(cropland_epoch=epoch, cropland_event_years=epoch_event_years(epoch), crop_bands=args.crop_bands,
                         scale={"evi_crop": VI_SCALE, "ndvi_crop": VI_SCALE})
         # Optional split of the year's dates into parts (if a task runs out of memory)
         n = max(1, args.parts)
@@ -944,7 +998,12 @@ if __name__ == "__main__":
 
     ge = ee_parser("grid-extract", grid_extract)
     grid_job_args(ge)
-    ge.add_argument("--ndvi-crop", action="store_true", help="cropland files: also cropland-masked NDVI (off by default)")
+    ge.add_argument("--crop-bands", choices=list(CROP_BANDS), default="weighted",
+                    help="cropland quantities per epoch: weighted (evi_cropw, cropw_sum; 2 averaging steps) or both "
+                         "(adds thresholded evi_crop, crop_good_pct; 3+2 steps)")
+    ge.add_argument("--ndvi", action="store_true", help="MODIS: also the unmasked NDVI band (off: main analysis is EVI)")
+    ge.add_argument("--ndvi-crop", action="store_true",
+                    help="cropland files: also cropland-masked NDVI (off by default; only with --crop-bands both)")
     ge.add_argument("--parts", type=int, default=1, help="split each year's dates into N files (memory errors)")
     ge.add_argument("--bbox", help="test only: limit to a lon/lat box minlon,minlat,maxlon,maxlat")
     ge.add_argument("--cropmask-onthefly", action="store_true",
@@ -961,6 +1020,7 @@ if __name__ == "__main__":
                     help="tile size (grid cells) Earth Engine computes the export in; default 256. Set it to the "
                          "block size (e.g. 20 for --block-km 100) so blocks outside the clip are skipped whole")
     ge.add_argument("--evi-only", action="store_true", help="test only: unmasked files with just the EVI band")
+    ge.add_argument("--cropmask-folder", help=f"test only: asset folder for cropfrac_<epoch> (default {CROPMASK_FOLDER})")
     ge.add_argument("--onepass", action="store_true",
                     help="combined files: average all quantities in one stacked step (same values; Kenya 2014 test: "
                          "8%% more EECU than the default, so off)")
