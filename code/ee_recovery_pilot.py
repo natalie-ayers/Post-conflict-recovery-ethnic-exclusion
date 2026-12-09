@@ -468,8 +468,10 @@ def land_mask(ee):
 def export_grid_image(ee, img, desc, folder, region=None, shard_size=None):
     """shard_size: side (in grid cells) of the tiles Earth Engine computes the export in (its default is 256)."""
     extra = {"shardSize": int(shard_size)} if shard_size else {}
+    # Earth Engine does not apply formatOptions.noData to masked pixels: they are written as 0 (Kenya 2014 test: no
+    # -32768 anywhere; evi_cropw = 0 in cells without cropland, evi = 0 in fully cloudy cells). Fill them explicitly.
     ee.batch.Export.image.toDrive(
-        image=img, description=desc, folder=folder, fileNamePrefix=desc, region=region or grid_region(ee),
+        image=img.unmask(GRID_NODATA, False), description=desc, folder=folder, fileNamePrefix=desc, region=region or grid_region(ee),
         crs=GRID_WKT, crsTransform=grid_transform(), maxPixels=1e10, fileFormat="GeoTIFF",
         formatOptions={"noData": GRID_NODATA}, **extra,
     ).start()
@@ -582,7 +584,7 @@ def grid_cropland(args):
         imgs += [to_grid(frac).multiply(100).round().rename(f"crop_share_{y}"),
                  to_grid(frac.gt(CROPLAND["frac_min"])).multiply(100).round().rename(f"crop_px_share_{y}")]
         bands += [f"crop_share_{y}", f"crop_px_share_{y}"]
-    img = ee.Image.cat(imgs).updateMask(land_mask(ee)).toUint8()
+    img = ee.Image.cat(imgs).updateMask(land_mask(ee)).unmask(255, False).toUint8()  # masked -> 255 explicitly
     desc = f"grid_cropland{'_' + args.tag if args.tag else ''}"
     ee.batch.Export.image.toDrive(
         image=img, description=desc, folder=args.drive_folder, fileNamePrefix=desc, region=grid_region(ee),
