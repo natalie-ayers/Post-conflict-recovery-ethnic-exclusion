@@ -1,7 +1,10 @@
+affine==3.0.1
 asttokens==3.0.2
+attrs==26.1.0
 certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.3
+click==8.5.1
 comm==0.2.3
 contourpy==1.4.0
 cryptography==51.0.1
@@ -58,7 +61,9 @@ pyparsing==3.3.3
 pyproj==3.8.0
 python-dateutil==4.0.0
 pyzmq==27.3.0
+rasterio==1.5.2
 requests==2.34.2
+scipy==1.18.1
 shapely==2.2.0
 stack-data==0.6.3
 tornado==6.6.2

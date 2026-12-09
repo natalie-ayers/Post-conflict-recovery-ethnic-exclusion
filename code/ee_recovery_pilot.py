@@ -51,13 +51,50 @@ Steps (run from the project root, after `earthengine authenticate`)
   4. Download the Drive folder (default "ee_recovery_exports") to data/derived/satellite_raw/, then
      python code/ee_recovery_pilot.py combine
 
+GRID MODE (5 km equal-area cells; replaces zone tables for the main analysis)
+  Every land cell of a fixed 5 km grid in EPSG:6933 (origin GRID["x0"], GRID["y0"]), the same grid as the local
+  screening scripts. Exports cover grid rows 5-2738 (~85N-60S), columns 0-6946; pixel (row, col) of every export is
+  the same cell everywhere. Treated/control cells, cleaning and cropland thresholds are all decided locally afterwards.
+  Commands:
+    grid-plan      (local) which years each GLAD epoch needs and how many tasks a run makes
+    grid-cropmask  step 0, once: GLAD 30 m -> cropland share of each MODIS 250 m pixel, one EE asset per epoch
+    grid-cropland  one GeoTIFF (uint8 %, nodata 255): land_pct (% of the cell that is MODIS land), and per GLAD
+                   epoch Y: crop_share_Y (30 m cropland share of the cell) and crop_px_share_Y (share of the cell's
+                   MODIS pixels counted as cropland, > frac_min). All cropland %s are of the whole cell, water = 0;
+                   good_pct in the MODIS files is a % of land pixels (x land_pct/100 for the whole cell).
+    grid-extract   GeoTIFFs, bands named <YYYY_MM_DD>_<band>; band lists also saved to
+                   data/derived/satellite_grid/band_index/<task>.json (Drive GeoTIFFs don't keep band names)
+  Cells: MODIS files by default only fill cells with >= 1% cropland in *any* GLAD map year (--min-crop-pct; 0 = all
+  land). It is one fixed set of cells for every year, not a per-epoch mask. VIIRS files always cover all land cells.
+  The cell layer is crop_max_5km (make_crop_cells.py), uploaded to projects/<project>/assets/glad_modis250/.
+  Files (MODIS int16 x 10000 scale, VIIRS float32; nodata -32768):
+    grid_<modis>_<year>_comb          default (--what combined): one file per sensor-year with the unmasked bands
+                                      below plus the cropland bands for each GLAD epoch E that year can need,
+                                      prefixed c<E>_ (e.g. 2014_01_01_c2011_evi_crop). MODIS is read once per task.
+    grid_<modis>_<year>               2000-2025: evi, ndvi, good_pct (% good-QA pixels), doy (mean day observed)
+    grid_<modis>_crop<E>_<year>       cropland bands with GLAD epoch E, only for the years events using E can need
+                                      (events whose pre-event map is E, +/- EPOCH_PAD years). Each event uses one
+                                      epoch for its whole window, so the cropland set never changes within it.
+                                        evi_crop       mean over good pixels > frac_min cropland (thresholded mask)
+                                        crop_good_pct  % of cell's pixels that are cropland (> frac_min) and good
+                                        evi_cropw      cropland-weighted mean, w = pixel cropland share, good pixels
+                                        cropw_sum      sum of w over good pixels (effective cropland pixels) x 10
+                                        (ndvi_crop only with --ndvi-crop)
+    grid_viirs_vcmsl_<year>           2014-2025 (VCMSL starts Jan 2014), land only, unmasked: avg_rad, cf_cvg, good_pct
+  If a task fails with a memory error, rerun it with --parts 2 (half-years) or more.
+  Test one year first, then check file sizes in Drive and run time / EECU use:
+     python code/ee_recovery_pilot.py grid-cropmask --project recovery-ethnic-exclusion
+     python code/ee_recovery_pilot.py grid-cropland --project recovery-ethnic-exclusion
+     python code/ee_recovery_pilot.py grid-extract  --project recovery-ethnic-exclusion --years 2014 --tag test
+     python code/ee_recovery_pilot.py tasks --project recovery-ethnic-exclusion --filter grid_ --times
+
 UNTESTED against live Earth Engine. `check` verifies the dataset IDs, bands and date ranges first.
 """
 import argparse
 import json
 import re
 from collections import Counter
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -106,8 +143,28 @@ def cropland_map_year(year):
 
 def init(project):
     import ee
-    ee.Initialize(project=project)
+    try:
+        ee.Initialize(project=project)
+    except Exception as e:
+        msg = str(e).lower()
+        if "authenticat" in msg or "credential" in msg:
+            raise SystemExit(
+                "Earth Engine isn't authenticated on this machine. Run once in the terminal:\n"
+                "  earthengine authenticate --auth_mode=notebook\n"
+                "open the printed link, sign in with the account that has the project, and paste the code back.\n"
+                f"(original error: {e})")
+        raise
     return ee
+
+
+def ensure_folder(ee, folder):
+    """Create an asset folder unless it already exists (errors such as a missing asset root are raised)."""
+    try:
+        ee.data.getAsset(folder)
+        return
+    except Exception:
+        pass
+    ee.data.createAsset({"type": "FOLDER"}, folder)
 
 
 def asset_folder(args):
@@ -219,11 +276,7 @@ def upload(args):
 
     ee = init(args.project)
     folder = asset_folder(args)
-    try:
-        ee.data.createAsset({"type": "FOLDER"}, folder)
-    except Exception as e:
-        if "exist" not in str(e).lower():
-            raise
+    ensure_folder(ee, folder)
     existing = set(list_zone_assets(ee, folder, args.zone_set))
     states = task_states(ee)
     started = 0
@@ -250,7 +303,9 @@ def load_cropland(ee, map_year):
     """GLAD cropland map for map_year as one image (the asset may be an Image or a tiled ImageCollection)."""
     asset = CROPLAND["assets"][map_year]
     if ee.data.getAsset(asset)["type"] == "IMAGE_COLLECTION":
-        return ee.ImageCollection(asset).mosaic().select(0)
+        col = ee.ImageCollection(asset)
+        # a mosaic has no native projection; restore the tiles' 30 m projection so reduceResolution works
+        return col.mosaic().select(0).setDefaultProjection(col.first().select(0).projection())
     return ee.Image(asset).select(0)
 
 
@@ -351,6 +406,444 @@ def extract(args):
           f"skipped {skipped} already done/queued, {empty} dataset-years with no images.")
 
 
+# ---------------------------------------------------------------- grid mode
+# Must match the local grid (scratch grid scripts): EPSG:6933, 5 km cells, top-left corner (x0, y0).
+GRID = {"crs": "EPSG:6933", "cell": 5000, "x0": -17367530.45, "y0": 7342230.14, "nx": 6948, "ny": 2937}
+GRID_NODATA = -32768
+# Earth Engine doesn't recognise the code EPSG:6933, so the projection is passed as WKT
+GRID_WKT = ('PROJCS["WGS 84 / NSIDC EASE-Grid 2.0 Global",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Cylindrical_Equal_Area"],PARAMETER["standard_parallel_1",30],PARAMETER["central_meridian",0],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1],AXIS["Easting",EAST],AXIS["Northing",NORTH]]')
+GRID_OUT = DERIVED / "satellite_grid"
+
+
+def grid_transform():
+    return [GRID["cell"], 0, GRID["x0"], 0, -GRID["cell"], GRID["y0"]]
+
+
+# Exported window of the grid: rows 5-2738 (~85.1N to ~60S) and columns 0-6946. Pixels at or beyond the poles and the
+# 180th meridian can't be transformed (Earth Engine fails with "transformed to NaN"), and no events are there.
+# Exported files therefore start at row EXPORT_ROWS[0] of the full grid; their GeoTIFF transform says so too.
+EXPORT_ROWS = (5, 2738)
+EXPORT_COLS = (0, 6946)
+
+
+def bbox_window(bbox):
+    """Grid rows/cols covering a lon/lat box "minlon,minlat,maxlon,maxlat" (for regional tests)."""
+    import pyproj
+    lon0, lat0, lon1, lat1 = [float(v) for v in bbox.split(",")]
+    t = pyproj.Transformer.from_crs(4326, 6933, always_xy=True)
+    (xa, ya), (xb, yb) = t.transform(lon0, lat0), t.transform(lon1, lat1)
+    c = GRID["cell"]
+    cols = (int((xa - GRID["x0"]) // c), int((xb - GRID["x0"]) // c))
+    rows = (int((GRID["y0"] - yb) // c), int((GRID["y0"] - ya) // c))
+    return (max(rows[0], EXPORT_ROWS[0]), min(rows[1], EXPORT_ROWS[1])), \
+        (max(cols[0], EXPORT_COLS[0]), min(cols[1], EXPORT_COLS[1]))
+
+
+def grid_region(ee, rows=EXPORT_ROWS, cols=EXPORT_COLS):
+    c, x0, y0, m = GRID["cell"], GRID["x0"], GRID["y0"], 1.0  # 1 m inside the window so no extra row/column is touched
+    return ee.Geometry.Rectangle(
+        [x0 + cols[0] * c + m, y0 - (rows[1] + 1) * c + m,
+         x0 + (cols[1] + 1) * c - m, y0 - rows[0] * c - m], ee.Projection(GRID_WKT), False)
+
+
+def to_grid(img, max_pixels=1024):
+    """Area-weighted mean of a native-resolution image onto the 5 km grid (masked input pixels are ignored)."""
+    return img.reduceResolution(ee_mod().Reducer.mean(), maxPixels=max_pixels) \
+        .reproject(crs=GRID_WKT, crsTransform=grid_transform())
+
+
+def ee_mod():
+    import ee
+    return ee
+
+
+def land_mask(ee):
+    """Land cells on the grid (cell centre inside a country polygon), to drop ocean from VIIRS."""
+    countries = ee.FeatureCollection("USDOS/LSIB_SIMPLE/2017")
+    return ee.Image(0).byte().paint(countries, 1).reproject(crs=GRID_WKT, crsTransform=grid_transform()).eq(1)
+
+
+def export_grid_image(ee, img, desc, folder, region=None, shard_size=None):
+    """shard_size: side (in grid cells) of the tiles Earth Engine computes the export in (its default is 256)."""
+    extra = {"shardSize": int(shard_size)} if shard_size else {}
+    ee.batch.Export.image.toDrive(
+        image=img, description=desc, folder=folder, fileNamePrefix=desc, region=region or grid_region(ee),
+        crs=GRID_WKT, crsTransform=grid_transform(), maxPixels=1e10, fileFormat="GeoTIFF",
+        formatOptions={"noData": GRID_NODATA}, **extra,
+    ).start()
+
+
+def save_band_index(desc, bands, meta):
+    path = GRID_OUT / "band_index" / f"{desc}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"task": desc, "grid": GRID, "export_rows": EXPORT_ROWS, "export_cols": EXPORT_COLS,
+                                "nodata": GRID_NODATA, **meta, "bands": bands}, indent=1))  # meta may override rows/cols
+
+
+# Cropland masks per event: every event uses the GLAD map from before its year for its *whole* window, so the cropland
+# set never changes within an event's window. Cropland-masked values are therefore pulled separately per GLAD epoch,
+# only for the years an event using that epoch can need: its event years plus the pre/post window.
+EVENT_YEARS = (2003, 2023)  # first and last disaster year
+EPOCH_PAD = (2, 2)  # years before / after the event year that an event can need
+VI_YEARS = (2000, 2025)  # unmasked MODIS: full record needed by any event (Aqua starts mid-2002)
+VIIRS_DEFAULT = "viirs_vcmsl"  # stray-light corrected; starts 2014-01
+
+
+def epoch_event_years(epoch):
+    return [y for y in range(EVENT_YEARS[0], EVENT_YEARS[1] + 1) if cropland_map_year(y) == epoch]
+
+
+def epoch_data_years(epoch):
+    ev = epoch_event_years(epoch)
+    return list(range(ev[0] - EPOCH_PAD[0], ev[-1] + EPOCH_PAD[1] + 1)) if ev else []
+
+
+def cropmask_asset(project, epoch):
+    return f"projects/{project}/assets/glad_modis250/cropfrac_{epoch}"
+
+
+def modis_projection(ee):
+    return ee.ImageCollection(DATASETS["modis_terra"]["collection"]).first().select("EVI").projection()
+
+
+def grid_cropmask(args):
+    """Step 0: GLAD 30 m cropland -> share of each MODIS 250 m pixel (uint8 %), saved as one EE asset per epoch.
+
+    Done once, so the MODIS pulls read a 250 m mask instead of re-aggregating 30 m GLAD in every task.
+    """
+    ee = init(args.project)
+    proj = modis_projection(ee)
+    folder = f"projects/{args.project}/assets/glad_modis250"
+    ensure_folder(ee, folder)
+    pinfo = proj.getInfo()
+    states = task_states(ee)
+    for epoch in sorted(CROPLAND["assets"]):
+        desc = f"cropmask_{epoch}"
+        if states.get(desc) in ("COMPLETED", "READY", "RUNNING"):
+            print(f"  {desc}: {states[desc]}")
+            continue
+        crop = load_cropland(ee, epoch).eq(1).unmask(0)
+        frac = crop.reduceResolution(ee.Reducer.mean(), maxPixels=1024).reproject(proj)
+        ee.batch.Export.image.toAsset(
+            image=frac.multiply(100).round().toUint8(), description=desc, assetId=cropmask_asset(args.project, epoch),
+            region=ee.Geometry.Rectangle([-180, -60, 180, 85], "EPSG:4326", False),
+            crs=pinfo["wkt"] if "wkt" in pinfo else pinfo["crs"], crsTransform=pinfo["transform"],
+            maxPixels=1e13, pyramidingPolicy={".default": "mean"},
+        ).start()
+        print(f"  started {desc} -> {cropmask_asset(args.project, epoch)}")
+
+
+def crop_cells_asset(project):
+    return f"projects/{project}/assets/glad_modis250/crop_max_5km"
+
+
+def load_crop_cells(ee, project, min_pct):
+    """Grid cells whose cropland share reaches >= min_pct % in any GLAD map year (make_crop_cells.py, uploaded)."""
+    asset = crop_cells_asset(project)
+    try:
+        ee.data.getAsset(asset)
+    except Exception:
+        raise SystemExit(f"{asset} not found: upload data/cropland/GLAD-modis250/crop_max_5km.tif there, "
+                         f"or run with --min-crop-pct 0 for all land cells.")
+    return ee.Image(asset).gte(min_pct)
+
+
+def load_cropmask(ee, project, epoch):
+    """Cropland share (0-1) of each MODIS pixel for a GLAD epoch, from the step-0 asset."""
+    asset = cropmask_asset(project, epoch)
+    try:
+        ee.data.getAsset(asset)
+    except Exception:
+        raise SystemExit(f"{asset} not found: run `grid-cropmask` first and wait for it to finish.")
+    return ee.Image(asset).divide(100)
+
+
+def grid_cropland(args):
+    """Cropland share of every grid cell per GLAD epoch (uint8 %, nodata 255), from the 250 m masks."""
+    ee = init(args.project)
+    # land_pct: % of the cell covered by MODIS land pixels (converts good_pct, a share of land pixels, to the cell)
+    modis_land = ee.ImageCollection(DATASETS["modis_terra"]["collection"]).first().select("EVI") \
+        .multiply(0).add(1).unmask(0)
+    bands, imgs = ["land_pct"], [to_grid(modis_land).multiply(100).round().rename("land_pct")]
+    for y in sorted(CROPLAND["assets"]):
+        frac = load_cropmask(ee, args.project, y).unmask(0)
+        imgs += [to_grid(frac).multiply(100).round().rename(f"crop_share_{y}"),
+                 to_grid(frac.gt(CROPLAND["frac_min"])).multiply(100).round().rename(f"crop_px_share_{y}")]
+        bands += [f"crop_share_{y}", f"crop_px_share_{y}"]
+    img = ee.Image.cat(imgs).updateMask(land_mask(ee)).toUint8()
+    desc = f"grid_cropland{'_' + args.tag if args.tag else ''}"
+    ee.batch.Export.image.toDrive(
+        image=img, description=desc, folder=args.drive_folder, fileNamePrefix=desc, region=grid_region(ee),
+        crs=GRID_WKT, crsTransform=grid_transform(), maxPixels=1e10, fileFormat="GeoTIFF",
+        formatOptions={"noData": 255},
+    ).start()
+    save_band_index(desc, bands, {"nodata": 255, "units": "percent"})
+    print(f"Started {desc} -> Drive folder '{args.drive_folder}'")
+
+
+def modis_vi(ee, img):
+    qa = img.select("SummaryQA")
+    good = qa.lte(1)  # 0 good, 1 marginal; 2 snow/ice, 3 cloudy. Masked where no data (ocean)
+    vi = img.select(["EVI", "NDVI"])
+    return ee.Image.cat(
+        to_grid(vi.updateMask(good)).rename(["evi", "ndvi"]),
+        to_grid(good).multiply(100).rename("good_pct"),
+        to_grid(img.select("DayOfYear").updateMask(good)).rename("doy"),
+    ).round().toInt16()
+
+
+MODIS_PX_PER_CELL = (GRID["cell"] / SCALE["modis"]) ** 2  # ~465.8 MODIS pixels per 5 km cell (both equal-area)
+
+
+def modis_crop(ee, img, cropfrac, ndvi):
+    """Cropland bands for one composite. cropfrac = cropland share (0-1) of each MODIS pixel for the event's epoch.
+
+    evi_crop       mean EVI over good pixels with cropfrac > frac_min (thresholded mask)
+    crop_good_pct  % of the whole cell's MODIS pixels that are cropland (> frac_min) and good (water counts as 0)
+    evi_cropw      cropland-weighted mean: sum(w * EVI) / sum(w) over good pixels, w = cropfrac
+    cropw_sum      sum(w) over good pixels = effective number of cropland pixels, stored x 10 (so 123 = 12.3 px);
+                   varies by date with cloud screening. crop_good_pct and cropw_sum / MODIS_PX_PER_CELL are both
+                   shares of the whole cell, so they can be compared directly (also in coastal cells).
+    """
+    good = img.select("SummaryQA").lte(1)
+    crop_good = good.And(cropfrac.gt(CROPLAND["frac_min"]))
+    vi = img.select(["EVI", "NDVI"] if ndvi else ["EVI"])
+    w = cropfrac.updateMask(good)  # weights on good pixels only
+    w_mean = to_grid(w)  # mean weight over the cell's good pixels
+    evi_w = to_grid(img.select("EVI").multiply(w)).divide(w_mean)  # = sum(w*EVI) / sum(w)
+    # Sum of weights over the cell = area-weighted mean over *all* of the cell's MODIS pixels, with water, no-data and
+    # bad-QA pixels counted as 0, times the pixels per cell. (reduceResolution with Reducer.sum() is not usable here:
+    # Earth Engine returns ~0/1 values with area weighting.)
+    w_sum = to_grid(cropfrac.multiply(good).unmask(0)).multiply(MODIS_PX_PER_CELL)
+    return ee.Image.cat(
+        to_grid(vi.updateMask(crop_good)).rename(["evi_crop", "ndvi_crop"] if ndvi else ["evi_crop"]),
+        to_grid(crop_good.unmask(0)).multiply(100).rename("crop_good_pct"),  # % of the whole cell (water = 0)
+        evi_w.updateMask(w_mean.gt(0)).rename("evi_cropw"),
+        w_sum.multiply(10).rename("cropw_sum"),
+    ).round().toInt16()
+
+
+def modis_combined(ee, img, masks, ndvi):
+    """Combined file, one pass: every 250 m quantity is stacked into one image and averaged onto the grid together.
+
+    Gives the same values as modis_vi + modis_crop for each epoch (each band keeps its own mask through the
+    averaging), but reads and resamples each MODIS composite once instead of once per quantity.
+    masks: {epoch: cropland share 0-1 per MODIS pixel}.
+    """
+    good = img.select("SummaryQA").lte(1)
+    evi, ndvi_b = img.select("EVI"), img.select("NDVI")
+    parts = [evi.updateMask(good).rename("evi"), ndvi_b.updateMask(good).rename("ndvi"), good.rename("good"),
+             img.select("DayOfYear").updateMask(good).rename("doy")]
+    for e, frac in masks.items():
+        crop_good = good.And(frac.gt(CROPLAND["frac_min"]))
+        w = frac.updateMask(good)
+        parts += [evi.updateMask(crop_good).rename(f"c{e}_evi_crop")]
+        if ndvi:
+            parts += [ndvi_b.updateMask(crop_good).rename(f"c{e}_ndvi_crop")]
+        parts += [crop_good.unmask(0).rename(f"c{e}_cg"), w.rename(f"c{e}_w"),
+                  evi.multiply(w).rename(f"c{e}_ew"), frac.multiply(good).unmask(0).rename(f"c{e}_ws")]
+    g = to_grid(ee.Image.cat(parts))  # keep native types: same values as the per-quantity version
+    out = [g.select(["evi", "ndvi"]), g.select("good").multiply(100).rename("good_pct"), g.select("doy")]
+    for e in masks:
+        out += [g.select([f"c{e}_evi_crop"] + ([f"c{e}_ndvi_crop"] if ndvi else []))]
+        out += [g.select(f"c{e}_cg").multiply(100).rename(f"c{e}_crop_good_pct"),
+                g.select(f"c{e}_ew").divide(g.select(f"c{e}_w")).updateMask(g.select(f"c{e}_w").gt(0))
+                 .rename(f"c{e}_evi_cropw"),
+                g.select(f"c{e}_ws").multiply(MODIS_PX_PER_CELL * 10).rename(f"c{e}_cropw_sum")]
+    return ee.Image.cat(out).round().toInt16()
+
+
+def crop_blocks(rows, cols, block_cells, min_pct):
+    """Blocks of block_cells x block_cells grid cells (aligned to the full grid) that contain any cell with >= min_pct
+    cropland in any GLAD map year, within the export window; merged into polygons in grid metres (EPSG:6933)."""
+    import numpy as np
+    import rasterio
+    import shapely
+    path = ROOT / "data/cropland/GLAD-modis250/crop_max_5km.tif"
+    with rasterio.open(path) as s:
+        keep = s.read(1) >= min_pct
+    b, c, x0, y0 = block_cells, GRID["cell"], GRID["x0"], GRID["y0"]
+    boxes = []
+    for i in range(rows[0] // b, rows[1] // b + 1):
+        r_lo, r_hi = max(i * b, rows[0]), min((i + 1) * b, rows[1] + 1)
+        for j in range(cols[0] // b, cols[1] // b + 1):
+            c_lo, c_hi = max(j * b, cols[0]), min((j + 1) * b, cols[1] + 1)
+            if keep[r_lo:r_hi, c_lo:c_hi].any():
+                boxes.append(shapely.box(x0 + c_lo * c, y0 - r_hi * c, x0 + c_hi * c, y0 - r_lo * c))
+    merged = shapely.union_all(boxes)
+    polys = list(merged.geoms) if hasattr(merged, "geoms") else [merged]
+    return polys, len(boxes)
+
+
+def blocks_geometry(ee, polys):
+    """Shapely polygons (grid metres) -> one ee MultiPolygon in the grid projection, shrunk 1 m so that no cell
+    outside a block is touched."""
+    coords = []
+    for p in polys:
+        p = p.buffer(-1, join_style="mitre")
+        coords.append([list(map(list, p.exterior.coords))] + [list(map(list, r.coords)) for r in p.interiors])
+    return ee.Geometry.MultiPolygon(coords, ee.Projection(GRID_WKT), False)
+
+
+def viirs(ee, img, land):
+    cvg = img.select("cf_cvg")
+    good = cvg.gt(0)
+    return ee.Image.cat(
+        to_grid(img.select("avg_rad").updateMask(good)).rename("avg_rad"),
+        to_grid(cvg.toFloat()).rename("cf_cvg"),
+        to_grid(good).multiply(100).rename("good_pct"),
+    ).updateMask(land).toFloat()
+
+
+def grid_jobs(args):
+    """(task description, dataset, year, epoch) for everything requested.
+
+    epoch: None = unmasked file, an int = cropland file for that GLAD epoch, a tuple = combined file (unmasked bands
+    plus cropland bands for each epoch in the tuple: the one or two epochs whose events can need that year).
+    """
+    years = set(parse_years(args.years)) if args.years else None
+    epochs = [int(e) for e in args.epochs.split(",")] if getattr(args, "epochs", None) else sorted(CROPLAND["assets"])
+    jobs = []
+    for name in args.datasets.split(","):
+        kind = DATASETS[name]["kind"]
+        if kind == "modis" and args.what == "combined":
+            for y in range(VI_YEARS[0], VI_YEARS[1] + 1):
+                if years is None or y in years:
+                    jobs.append((f"grid_{name}_{y}_comb", name, y, tuple(e for e in epochs if y in epoch_data_years(e))))
+            continue
+        if kind == "viirs" or args.what in ("vi", "both"):
+            for y in range(VI_YEARS[0], VI_YEARS[1] + 1):
+                if years is None or y in years:
+                    jobs.append((f"grid_{name}_{y}", name, y, None))
+        if kind == "modis" and args.what in ("crop", "both"):
+            for epoch in epochs:
+                for y in epoch_data_years(epoch):
+                    if years is None or y in years:
+                        jobs.append((f"grid_{name}_crop{epoch}_{y}", name, y, epoch))
+    return jobs
+
+
+def grid_extract(args):
+    ee = init(args.project)
+    land = land_mask(ee)
+    states = task_states(ee) if not args.force else {}
+    suffix = f"_{args.tag}" if args.tag else ""
+    region, window = None, {}
+    if args.bbox:
+        rows, cols = bbox_window(args.bbox)
+        region, window = grid_region(ee, rows, cols), {"export_rows": rows, "export_cols": cols, "bbox": args.bbox}
+        print(f"Region {args.bbox}: grid rows {rows}, cols {cols}")
+    cells = load_crop_cells(ee, args.project, args.min_crop_pct) if args.min_crop_pct > 0 else None
+    blocks = None
+    if args.block_km:
+        b = int(args.block_km * 1000 // GRID["cell"])
+        polys, n = crop_blocks(window.get("export_rows", EXPORT_ROWS), window.get("export_cols", EXPORT_COLS), b,
+                               args.block_min_pct)
+        blocks = blocks_geometry(ee, polys)
+        print(f"MODIS: only {n} blocks of {args.block_km:g} km containing a cell with >= {args.block_min_pct}% cropland "
+              f"({len(polys)} merged polygons); every cell inside a kept block keeps its values")
+    if cells is not None:
+        print(f"MODIS: only cells with >= {args.min_crop_pct}% cropland in any GLAD map year "
+              f"({crop_cells_asset(args.project)}), the same cells for every year; VIIRS: all land cells")
+    started = skipped = empty = 0
+    for base, name, year, epoch in grid_jobs(args):
+        d = DATASETS[name]
+        kind = d["kind"]
+        year_col = ee.ImageCollection(d["collection"]).filterDate(f"{year}-01-01", f"{year + 1}-01-01") \
+            .sort("system:time_start")
+        all_dates = year_col.aggregate_array("system:time_start").getInfo()
+        if not all_dates:
+            empty += 1
+            continue
+        meta = {"dataset": name, "collection": d["collection"], "year": year}
+        if kind == "viirs":
+            per_date, fn = ["avg_rad", "cf_cvg", "good_pct"], (lambda img: viirs(ee, img, land))
+            meta["units"] = {"avg_rad": "nW/cm2/sr"}
+        elif epoch is None and args.evi_only:  # test only: a single averaged quantity
+            per_date = ["evi"]
+            fn = (lambda img: to_grid(img.select("EVI").updateMask(img.select("SummaryQA").lte(1)))
+                  .rename("evi").round().toInt16())
+            meta["scale"] = {"evi": VI_SCALE}
+        elif epoch is None:
+            per_date, fn = ["evi", "ndvi", "good_pct", "doy"], (lambda img: modis_vi(ee, img))
+            meta["scale"] = {"evi": VI_SCALE, "ndvi": VI_SCALE}
+        elif isinstance(epoch, tuple):
+            # Combined file: MODIS is read once per task and used for the unmasked and every cropland band set
+            crop_b = ["evi_crop"] + (["ndvi_crop"] if args.ndvi_crop else []) + ["crop_good_pct", "evi_cropw", "cropw_sum"]
+            masks = {e: load_cropmask(ee, args.project, e) for e in epoch}
+            per_date = ["evi", "ndvi", "good_pct", "doy"] + [f"c{e}_{b}" for e in epoch for b in crop_b]
+
+            if not args.onepass:  # one averaging step per quantity: measured cheaper than --onepass (Kenya 2014)
+                def fn(img, masks=masks, crop_b=crop_b):
+                    return ee.Image.cat([modis_vi(ee, img)] + [
+                        modis_crop(ee, img, m, args.ndvi_crop).rename([f"c{e}_{b}" for b in crop_b])
+                        for e, m in masks.items()])
+            else:
+                def fn(img, masks=masks):
+                    return modis_combined(ee, img, masks, args.ndvi_crop)
+            meta.update(cropland_epochs={str(e): epoch_event_years(e) for e in epoch},
+                        scale={b: VI_SCALE for b in per_date if b.endswith(("evi", "ndvi", "evi_crop", "ndvi_crop",
+                                                                             "evi_cropw"))})
+        else:
+            if args.cropmask_onthefly:  # test only: aggregate GLAD 30 m inside the task instead of reading the asset
+                cropfrac = load_cropland(ee, epoch).eq(1).unmask(0) \
+                    .reduceResolution(ee.Reducer.mean(), maxPixels=1024).reproject(modis_projection(ee))
+            else:
+                cropfrac = load_cropmask(ee, args.project, epoch)
+            per_date = ["evi_crop"] + (["ndvi_crop"] if args.ndvi_crop else []) + \
+                ["crop_good_pct", "evi_cropw", "cropw_sum"]
+            fn = (lambda img, m=cropfrac: modis_crop(ee, img, m, args.ndvi_crop))
+            meta.update(cropland_epoch=epoch, cropland_event_years=epoch_event_years(epoch),
+                        scale={"evi_crop": VI_SCALE, "ndvi_crop": VI_SCALE})
+        # Optional split of the year's dates into parts (if a task runs out of memory)
+        n = max(1, args.parts)
+        chunks = [all_dates[i * len(all_dates) // n:(i + 1) * len(all_dates) // n] for i in range(n)]
+        for k, ts in enumerate(chunks):
+            desc = base + (f"_p{k + 1}of{n}" if n > 1 else "") + suffix
+            if states.get(desc) in ("COMPLETED", "READY", "RUNNING"):
+                skipped += 1
+                continue
+            col = year_col.filter(ee.Filter.inList("system:time_start", ts))
+            dates = [datetime.fromtimestamp(t / 1000, timezone.utc).strftime("%Y_%m_%d") for t in ts]
+            bands = [f"{dt}_{b}" for dt in dates for b in per_date]
+            # toBands() names bands "<image id>_<band>" in collection order. Check that this order matches our date
+            # labels (MODIS ids are YYYY_MM_DD, VIIRS ids YYYYMMDD), so a date can never be attached to the wrong image.
+            raw = col.map(fn).toBands()
+            ids = col.aggregate_array("system:index").getInfo()
+            names = raw.bandNames().getInfo()
+            ok = len(names) == len(ids) * len(per_date) and all(
+                names[k * len(per_date)].startswith(i + "_") and i.replace("_", "") == dt.replace("_", "")
+                for k, (i, dt) in enumerate(zip(ids, dates)))
+            if not ok:
+                raise SystemExit(f"{desc}: band order {names[:2]}... doesn't match dates {dates[:2]}...")
+            stack = raw.rename(bands)
+            if cells is not None and kind == "modis":  # VIIRS keeps every land cell (urban cores may lack cropland)
+                stack = stack.updateMask(cells)
+                meta["min_crop_pct"] = args.min_crop_pct
+            if blocks is not None and kind == "modis":  # clip: Earth Engine skips work for blocks outside
+                stack = stack.clip(blocks)
+                meta.update(block_km=args.block_km, block_min_pct=args.block_min_pct)
+            export_grid_image(ee, stack, desc, args.drive_folder, region, args.shard_cells)
+            if args.shard_cells:
+                meta["shard_cells"] = args.shard_cells
+            save_band_index(desc, bands, {**meta, **window})
+            started += 1
+            print(f"  started {desc}: {len(dates)} dates x {len(per_date)} bands")
+    print(f"Started {started} grid export tasks to Drive folder '{args.drive_folder}'; "
+          f"skipped {skipped} already done/queued, {empty} dataset-years with no images.")
+
+
+def grid_plan(args):
+    """Print which years each cropland epoch covers and how many tasks a full run needs (no Earth Engine calls)."""
+    for e in sorted(CROPLAND["assets"]):
+        ev, dy = epoch_event_years(e), epoch_data_years(e)
+        print(f"GLAD {e}: events {ev[0]}-{ev[-1]} -> masked years {dy[0]}-{dy[-1]} ({len(dy)})")
+    jobs = grid_jobs(args)
+    print(f"{len(jobs)} dataset-year tasks for --datasets {args.datasets} --what {args.what}"
+          + (f" --years {args.years}" if args.years else ""))
+    print(Counter(j[0].rsplit("_", 1)[0].replace("grid_", "") for j in jobs))
+
+
 # ---------------------------------------------------------------- tasks
 def tasks(args):
     ee = init(args.project)
@@ -364,6 +857,12 @@ def tasks(args):
     for s in latest.values():
         if s.get("state") == "FAILED":
             print(f"  FAILED {s.get('description')}: {s.get('error_message')}")
+        elif args.times:
+            start, upd = s.get("start_timestamp_ms"), s.get("update_timestamp_ms")
+            mins = f"{(upd - start) / 60000:6.1f} min" if start and upd else "     -    "
+            eecu = s.get("batch_eecu_usage_seconds")
+            print(f"  {s.get('state'):10s} {mins}  {f'{eecu / 3600:.1f} EECU-h' if eecu else '':>12s}  "
+                  f"{s.get('description')}")
 
 
 # ---------------------------------------------------------------- combine
@@ -427,6 +926,52 @@ if __name__ == "__main__":
 
     t = ee_parser("tasks", tasks)
     t.add_argument("--filter", help="only tasks whose description contains this text")
+    t.add_argument("--times", action="store_true", help="list each task with its run time and EECU usage")
+
+    gm = ee_parser("grid-cropmask", grid_cropmask)
+
+    gc = ee_parser("grid-cropland", grid_cropland)
+    gc.add_argument("--tag", help="suffix for the task/file name")
+    gc.add_argument("--drive-folder", default="ee_grid_exports")
+
+    def grid_job_args(g):
+        g.add_argument("--datasets", default=f"modis_terra,modis_aqua,{VIIRS_DEFAULT}",
+                       help=f"comma-separated from {list(DATASETS)}")
+        g.add_argument("--what", choices=["combined", "vi", "crop", "both"], default="combined",
+                       help="MODIS: one file per year with unmasked + cropland bands (combined, cheapest), or "
+                            "separate unmasked (vi) / cropland-per-epoch (crop) files, or both separately")
+        g.add_argument("--years", help="limit to these years, e.g. 2012 or 2003-2010 (default: everything needed)")
+
+    ge = ee_parser("grid-extract", grid_extract)
+    grid_job_args(ge)
+    ge.add_argument("--ndvi-crop", action="store_true", help="cropland files: also cropland-masked NDVI (off by default)")
+    ge.add_argument("--parts", type=int, default=1, help="split each year's dates into N files (memory errors)")
+    ge.add_argument("--bbox", help="test only: limit to a lon/lat box minlon,minlat,maxlon,maxlat")
+    ge.add_argument("--cropmask-onthefly", action="store_true",
+                    help="test only: compute the GLAD cropland share inside the task (no asset needed)")
+    ge.add_argument("--epochs", help="comma-separated GLAD epochs for cropland files (default: all needed)")
+    ge.add_argument("--min-crop-pct", type=float, default=1,
+                    help="MODIS only: cells with >= this %% cropland in any GLAD map year (asset crop_max_5km), same cells "
+                         "every year; 0 = all cells. VIIRS always keeps all land cells")
+    ge.add_argument("--block-km", type=float, default=0,
+                    help="MODIS only: export only blocks of this size (km, multiple of 5) that contain cropland; 0 = off")
+    ge.add_argument("--block-min-pct", type=float, default=1,
+                    help="a block is kept if any cell in it has >= this %% cropland in any GLAD map year")
+    ge.add_argument("--shard-cells", type=int,
+                    help="tile size (grid cells) Earth Engine computes the export in; default 256. Set it to the "
+                         "block size (e.g. 20 for --block-km 100) so blocks outside the clip are skipped whole")
+    ge.add_argument("--evi-only", action="store_true", help="test only: unmasked files with just the EVI band")
+    ge.add_argument("--onepass", action="store_true",
+                    help="combined files: average all quantities in one stacked step (same values; Kenya 2014 test: "
+                         "8%% more EECU than the default, so off)")
+    ge.add_argument("--tag", help="suffix for task/file names, e.g. 'test', so tests don't block full runs")
+    ge.add_argument("--drive-folder", default="ee_grid_exports")
+    ge.add_argument("--force", action="store_true", help="re-export even if a task with the same name completed")
+
+    gp = sub.add_parser("grid-plan")
+    grid_job_args(gp)
+    gp.add_argument("--epochs", help="comma-separated GLAD epochs (default: all)")
+    gp.set_defaults(fn=grid_plan)
 
     c = sub.add_parser("combine")
     c.add_argument("--in", dest="inp", default=DERIVED / "satellite_raw", help="folder of downloaded CSVs")
