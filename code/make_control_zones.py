@@ -59,6 +59,16 @@ SHOCKS = set(eg.HAZARDS.values())
 DATA_YEARS = (2003, 2023)  # years covered by the footprint files
 BUFFER_SIMPLIFY_M = 1000  # ring edges needn't be finer than this; keeps buffering fast
 EXTRA_ISO_TO_GW = {"XKO": 347}  # GADM's Kosovo code
+# GDIS codes some countries as 999 (no GW code); recode those that are in GeoEPR. Palestine is deliberately left out.
+GDIS_999_TO_GW = {"Belize": 80}
+# Predecessor states: country cells on the grid carry today's codes. Serbia and Montenegro (345, to 2006)
+# = Serbia 340 + Montenegro 341 + Kosovo 347.
+PREDECESSOR_GW = {345: (340, 341, 347)}
+
+
+def country_codes(gwno):
+    """Grid country codes that count as `gwno`'s own territory."""
+    return PREDECESSOR_GW.get(gwno, (gwno,))
 
 
 def polygon_parts(geom, min_part_km2):
@@ -73,6 +83,8 @@ def polygon_parts(geom, min_part_km2):
 def load_footprints(files):
     fps = pd.concat([gpd.read_file(f).to_crs(EQUAL_AREA_CRS) for f in files], ignore_index=True)
     fps["gwno"] = fps["gwno"].astype(int)
+    fix = (fps["gwno"] == 999) & fps["country"].isin(GDIS_999_TO_GW)
+    fps.loc[fix, "gwno"] = fps.loc[fix, "country"].map(GDIS_999_TO_GW)
     return gpd.GeoDataFrame(fps, crs=EQUAL_AREA_CRS)
 
 
@@ -203,6 +215,8 @@ def run_v2(args):
     fps["geom_s"] = shapely.make_valid(shapely.simplify(fps.geometry.values, BUFFER_SIMPLIFY_M, preserve_topology=True))
     comp = pd.concat([pd.read_csv(f, usecols=["zone_id", "start_date"]) for f in COMPOSITION_FILES if f.exists()])
     events = fps[fps["disastertype"].isin(SHOCKS)].merge(comp.drop_duplicates("zone_id"), on="zone_id", how="left")
+    if args.sample:
+        events = events.sample(n=min(args.sample, len(events)), random_state=args.seed)
     if args.limit:
         events = events.iloc[: args.limit]
     events = events.reset_index(drop=True)
@@ -283,6 +297,8 @@ if __name__ == "__main__":
     v2.add_argument("--excl-gap-km", type=float, default=0, help="also keep this far from other window footprints")
     v2.add_argument("--min-piece-km2", type=float, default=25, help="drop control pieces smaller than this")
     v2.add_argument("--limit", type=int, help="only the first N events (for testing)")
+    v2.add_argument("--sample", type=int, help="a random sample of N events (for checking the ring logic)")
+    v2.add_argument("--seed", type=int, default=1)
     v2.add_argument("--workers", type=int, default=16)
     a = p.parse_args()
     a.fn(a)
