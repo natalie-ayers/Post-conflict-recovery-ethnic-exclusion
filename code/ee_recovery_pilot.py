@@ -98,6 +98,7 @@ import re
 from collections import Counter
 from datetime import date, datetime, timezone
 from pathlib import Path
+from grid_pieces import check_window  # local input-size check before any MODIS export (no ee import)
 
 ROOT = Path(__file__).resolve().parent.parent
 DERIVED = ROOT / "data/derived"
@@ -783,6 +784,30 @@ def grid_extract(args):
     states = task_states(ee) if not args.force else {}
     suffix = f"_{args.tag}" if args.tag else ""
     region, window = None, {}
+    rect_plan = None
+    if args.rects and not args.rect_plan:
+        raise SystemExit("--rects needs --rect-plan")
+    if args.rect_plan:
+        if args.bbox or args.block_km:
+            raise SystemExit("--rect-plan can't be combined with --bbox or --block-km")
+        rect_plan = json.loads(Path(args.rect_plan).read_text())
+        if args.shard_cells and args.shard_cells != rect_plan["shard_cells"]:
+            raise SystemExit(f"--shard-cells {args.shard_cells} differs from the plan's {rect_plan['shard_cells']}")
+        args.shard_cells = rect_plan["shard_cells"]
+        if args.rects:
+            want = set(args.rects.split(","))
+            missing = want - {r["id"] for r in rect_plan["rectangles"]}
+            if missing:
+                raise SystemExit(f"--rects: not in the plan: {sorted(missing)}")
+            rect_plan["rectangles"] = [r for r in rect_plan["rectangles"] if r["id"] in want]
+            print(f"--rects: only {len(want)} rectangles, est. "
+                  f"{sum(r['est_eecu_h'] for r in rect_plan['rectangles']):.1f} EECU-h per Terra year")
+        if args.min_crop_pct > 0:
+            print("--rect-plan: rectangles already select cropland pieces; ignoring --min-crop-pct (all cells inside "
+                  "the rectangles keep their values)")
+            args.min_crop_pct = 0
+        print(f"MODIS: {len(rect_plan['rectangles'])} rectangles from {args.rect_plan} (shard {args.shard_cells}, "
+              f"est. {rect_plan['est_eecu_h_per_terra_year']} EECU-h per Terra year); one task each")
     if args.bbox:
         rows, cols = bbox_window(args.bbox)
         region, window = grid_region(ee, rows, cols), {"export_rows": rows, "export_cols": cols, "bbox": args.bbox}
@@ -879,9 +904,29 @@ def grid_extract(args):
             if blocks is not None and kind == "modis":  # clip: Earth Engine skips work for blocks outside
                 stack = stack.clip(blocks)
                 meta.update(block_km=args.block_km, block_min_pct=args.block_min_pct)
-            export_grid_image(ee, stack, desc, args.drive_folder, region, args.shard_cells)
             if args.shard_cells:
                 meta["shard_cells"] = args.shard_cells
+            if rect_plan is not None and kind == "modis":
+                for rect in rect_plan["rectangles"]:
+                    rdesc = f"{desc}_{rect['id']}"
+                    if states.get(rdesc) in ("COMPLETED", "READY", "RUNNING"):
+                        skipped += 1
+                        continue
+                    rows, cols = tuple(rect["rows"]), tuple(rect["cols"])
+                    check_window(rows, cols, args.shard_cells, rdesc)  # refuses pieces too large for Earth Engine
+                    export_grid_image(ee, stack, rdesc, args.drive_folder, grid_region(ee, rows, cols),
+                                      args.shard_cells)
+                    save_band_index(rdesc, bands, {**meta, "export_rows": list(rows), "export_cols": list(cols),
+                                                   "rect_plan": Path(args.rect_plan).name, "rect": rect["id"]})
+                    started += 1
+                print(f"  started {desc}: {len(rect_plan['rectangles'])} rectangles, {len(dates)} dates x "
+                      f"{len(per_date)} bands")
+                continue
+            if kind == "modis":  # refuse exports with a piece too large for Earth Engine (VIIRS: different input grid)
+                _, est = check_window(window.get("export_rows", EXPORT_ROWS), window.get("export_cols", EXPORT_COLS),
+                                      args.shard_cells or 256, desc)
+                print(f"  {desc}: input-size check passed (est. {est:.1f} EECU-h if every piece is computed)")
+            export_grid_image(ee, stack, desc, args.drive_folder, region, args.shard_cells)
             save_band_index(desc, bands, {**meta, **window})
             started += 1
             print(f"  started {desc}: {len(dates)} dates x {len(per_date)} bands")
@@ -1021,6 +1066,10 @@ if __name__ == "__main__":
     ge.add_argument("--shard-cells", type=int,
                     help="tile size (grid cells) Earth Engine computes the export in; default 256. Set it to the "
                          "block size (e.g. 20 for --block-km 100) so blocks outside the clip are skipped whole")
+    ge.add_argument("--rect-plan",
+                    help="MODIS: export only the rectangles of a plan from `python code/grid_pieces.py plan` (one task "
+                         "each, named <task>_rNNN; uses the plan's shard size). Mosaic them locally with gdalbuildvrt")
+    ge.add_argument("--rects", help="with --rect-plan: only these rectangle ids, comma-separated (e.g. r005,r098)")
     ge.add_argument("--evi-only", action="store_true", help="test only: unmasked files with just the EVI band")
     ge.add_argument("--cropmask-folder", help=f"test only: asset folder for cropfrac_<epoch> (default {CROPMASK_FOLDER})")
     ge.add_argument("--onepass", action="store_true",
