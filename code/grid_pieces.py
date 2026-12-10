@@ -145,9 +145,57 @@ def plan(args):
     print(f"-> {path.relative_to(ROOT)}")
 
 
+def patch(args):
+    """Append rectangles for cells with >= the plan's cropland % (current CROP_MAX) that no plan rectangle covers.
+    Used once (Dec 2026): the plan was built from a crop_max_5km with misplaced cropland at high shear; the corrected
+    layer had 19 such cells. Existing rectangles keep their ids and extents (tasks already ran on them); each new one
+    is the bounding box of an 8-connected cluster of uncovered cells, so it is tiny and its pieces are small."""
+    import rasterio
+    from scipy import ndimage
+    path = Path(args.plan)
+    p = json.loads(path.read_text())
+    with rasterio.open(CROP_MAX) as f:
+        crop = f.read(1)
+    cov = np.zeros(crop.shape, bool)
+    for r in p["rectangles"]:
+        cov[r["rows"][0]:r["rows"][1] + 1, r["cols"][0]:r["cols"][1] + 1] = True
+    win = np.zeros(crop.shape, bool)
+    win[EXPORT_ROWS[0]:EXPORT_ROWS[1] + 1, EXPORT_COLS[0]:EXPORT_COLS[1] + 1] = True
+    miss = (crop >= p["min_crop_pct"]) & ~cov
+    print(f"{int(miss.sum())} cells >= {p['min_crop_pct']}% outside the plan; {int((miss & ~win).sum())} of them outside "
+          f"the export window (rows {EXPORT_ROWS}, cols {EXPORT_COLS}), which no export covers")
+    miss &= win
+    lab, n = ndimage.label(miss, structure=np.ones((3, 3)))
+    t = _transformer()
+    nxt = max(int(r["id"][1:]) for r in p["rectangles"]) + 1
+    new = []
+    for k, sl in enumerate(ndimage.find_objects(lab)):
+        rows, cols = (sl[0].start, sl[0].stop - 1), (sl[1].start, sl[1].stop - 1)
+        ps = pieces(rows, cols, p["shard_cells"])
+        px = np.prod(footprint(ps, t=t), axis=1)
+        new.append({"id": f"r{nxt + k:03d}", "rows": list(rows), "cols": list(cols), "pieces": len(ps),
+                    "max_piece_mpx": round(float(px.max()) / 1e6, 3),
+                    "est_eecu_h": round(float(px.sum()) * EECU_S_PER_PX * OVERHEAD / 3600, 4),
+                    "patch": CROP_MAX.name})
+    est = sum(r["est_eecu_h"] for r in new)
+    print(f"{n} clusters -> {len(new)} patch rectangles {new[0]['id'] if new else ''}..{new[-1]['id'] if new else ''}, "
+          f"est. {est:.3f} EECU-h per Terra year")
+    if args.dry_run or not new:
+        return
+    p["rectangles"] += new
+    p["est_eecu_h_per_terra_year"] = round(p["est_eecu_h_per_terra_year"] + est, 1)
+    p.setdefault("patches", []).append({"crop_max": str(CROP_MAX.relative_to(ROOT)), "rectangles": [r["id"] for r in new]})
+    path.write_text(json.dumps(p, indent=1))
+    print(f"-> {path}")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
+    pa = sub.add_parser("patch", help="append rectangles for uncovered cropland cells to an existing plan")
+    pa.add_argument("plan")
+    pa.add_argument("--dry-run", action="store_true")
+    pa.set_defaults(fn=patch)
     pl = sub.add_parser("plan")
     pl.add_argument("--shard", type=int, default=64)
     pl.add_argument("--min-pct", type=float, default=1)

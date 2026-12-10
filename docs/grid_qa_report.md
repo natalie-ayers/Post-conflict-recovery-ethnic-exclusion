@@ -1,0 +1,211 @@
+# Quality assurance: global 5 km MODIS grid, Terra 2014
+
+**Status:** draft, 2026-12-10. Covers the code checks run before the global export and the QA of the first 80 of 173 export rectangles. Sections marked **PENDING** get filled in once all 173 rectangles are downloaded.
+
+**Product checked:** `grid_modis_terra_2014_comb_fix`. MOD13Q1 (Terra, collection 6.1) for 2014 is averaged in Google Earth Engine (EE) onto a fixed 5 km equal-area grid (EPSG:6933, 6,948 × 2,937 cells). It is exported as 173 rectangles that together cover every 64 × 64-cell piece of the grid with at least 1% cropland in any GLAD map year. Each rectangle is a GeoTIFF with 23 dates × 7 bands = 161 bands:
+
+| Band | Meaning | Stored as |
+|---|---|---|
+| `evi` | Mean EVI over the cell's good-quality 250 m pixels (cloud, snow and ice removed) | EVI × 10⁴ |
+| `good_pct` | % of the cell's land pixels that are good quality on that date | whole % |
+| `doy` | Mean acquisition day of the good pixels (days of the next year continue past 365) | day |
+| `c2011_evi_cropw`, `c2015_evi_cropw` | Cropland-weighted mean EVI: Σ(EVI × cropland share) / Σ(cropland share) over good pixels, using GLAD cropland 2011 or 2015 | EVI × 10⁴ |
+| `c2011_cropw_sum`, `c2015_cropw_sum` | Effective cropland pixels behind the weighted mean, as a share of the whole cell × 466 pixels | pixels × 10 |
+
+No data is −32768 in every band.
+
+---
+
+## 1. Summary
+
+| Area | Result |
+|---|---|
+| Grid placement | Exact. Every file sits on its planned rows and columns. Values match native 250 m pixels averaged over each cell's polygon to within EVI 0.0003, including cells at the 180° meridian and in far-north Greenland. |
+| EVI, good_pct, doy | Pass. All values in range. Seasonality follows each hemisphere's growing season. Every doy falls inside its composite's 16-day window. |
+| Cropland bands | Pass after two fixes (Section 3). The weights match the cropland map at zero shift (r = 0.96–0.999 per rectangle) and match an exact area calculation to 0.007 pp on average. |
+| No data | Pass after one fix. Masked cells are −32768, not 0. The remaining exact zeros are real EVI values: they occur about as often as −1 and +1. |
+| Tiling and seams | Pass. There are no seams at the 64-cell compute-piece boundaries or across the 66 rectangle edges checked so far (median edge/inside jump ratio 1.02, maximum 1.33). |
+| Reproducibility | A rectangle exported twice by independent tasks with different tiling (r098 vs the Kenya test) is 100% identical in every band. |
+| Stitching | Exact. 0 of 4.1 million values differ between the stitched file and the source rectangles. |
+| Local cropland reference | **Bug found and fixed** (Section 4). The old local 5 km cropland shares were wrong by up to ~26 pp in places. The EE exports were not affected, but local layers built from them were. |
+
+Four bugs were found and fixed in the EE export code before the production run, and one in the local reference layers during this QA. Everything in the current production files passes.
+
+---
+
+## 2. Checks before any production export
+
+These ran on small interactive requests or tiny test exports, at almost no EECU cost.
+
+**2.1 Dataset availability (2026-12-08).** All inputs exist with the expected bands:
+- MOD13Q1: 616 images, 2000-02-18 to 2026-11-17.
+- MYD13Q1: 561 images from 2002-07-04.
+- All five GLAD cropland maps (2003, 2007, 2011, 2015, 2019).
+- Composite counts: 23 per year for Terra and Aqua (partial in the first year of each), so no missing composite is mistaken for cloud.
+
+**2.2 Spot values (2026-12-09).** Hand-checked cells behave as expected:
+- Iowa in July: EVI 0.65, 98% cropland.
+- Amazon: no cropland, so the cropland bands are empty.
+- Ocean: empty.
+- Lagos in July: fully cloudy, so no EVI.
+- Ethiopia (39.5°E, 9°N): EVI about 0.10–0.15 from January to July, peaking at 0.55 in mid-September, with the cropland mean below the all-land mean in the dry season and above it at the peak.
+
+**2.3 Grid alignment vs native pixels (2026-12-09).** 124 cells were tested, 78 of them with EVI, including coastal cells, far-north Greenland (row 10) and both sides of the 180° meridian (columns 0 and 6946). For each cell, native 250 m MODIS was averaged over the cell polygon built locally from the grid formula and compared with the gridded value.
+- Data/no-data agreement: 100% in every band.
+- Largest difference: EVI 0.0003 (2.8 stored units). good_pct and cropland percentages agreed within 0.5 pp, cropw_sum within 0.7 pixels.
+- A one-cell shift would change EVI by hundreds to thousands of units, so placement is exact. The leftover differences come from partial pixels at cell edges.
+
+**2.4 Band order.** Band labels are checked against the date list in every export; a task stops if they disagree. Drive GeoTIFFs lose band names, so each export's band list is saved locally (`band_index/<task>.json`).
+
+**2.5 Polar edge (2026-12-09).** The first test exports failed because the region reached the projection's polar edge, where EE touches row −1, which has no valid coordinates.
+- Fix: exports cover grid rows 5–2738 (about 85°N to 60°S) and leave out the last column, a sliver at 180°.
+- Effect on results: none. No event or cropland falls outside these rows.
+
+**2.6 Cropland weight definition (2026-12-09).** A coastal transect showed `cropw_sum` coming out at about 0 or 1 per cell: EE's area-weighted *sum* is not a pixel count.
+- Fix: an area-weighted *mean* over the whole cell (water, no-data and cloudy pixels count as 0) × 466 pixels.
+- In the same check, the cropland measures had mixed bases (share of land vs share of cell). All cropland measures are now shares of the whole cell.
+- After the fix, Netherlands coast cell (70% land): cropland share 50.9% vs cropw_sum 50.9%. Iowa: 94.7% vs 94.6%.
+- Nothing had been exported yet.
+
+**2.7 Weighted vs thresholded cropland EVI (2026-12-09).** This test decided which cropland measure to keep, using fragmented smallholder cells in Rwanda and Nepal at 20–40% cropland.
+- Masked (50% pixel threshold) vs weighted cropland: the masked version keeps 55–67% of the weighted share in Rwanda and 72–84% in Nepal.
+- EVI: the two methods differed by at most 0.02 on any date.
+- Conclusion: thresholding mainly costs sample size in fragmented areas, and the weighted measure keeps it. The weighted measure became the only cropland band.
+
+**2.8 Local cropland aggregation, 30 m → 250 m (2026-12-09).** GLAD 30 m cropland was aggregated locally to the MODIS 250 m grid (`glad_to_modis250.py`).
+- In Kenya, it agreed with EE's own aggregation to a median 0.17 pp.
+- Corner and pixel size are exactly the MODIS grid.
+- The global 2019 cropland area is 12.2 M km², against GLAD's published ~12.4 M km².
+- After upload, the EE assets are pixel-for-pixel equal to the local files at Kenya, India and Iowa.
+
+**2.9 One-pass vs per-quantity averaging (2026-12-09).** Both versions were compared on all bands, 2 dates and 1,600 cells each. They were identical, including which cells are masked.
+
+**2.10 High latitudes and dateline (2026-12-09).** Interactive samples from Chukotka, Alaska, Yakutia, northern Canada (65–68°N near ±180°) and Fiji ran without errors. Every cell without EVI had zero good pixels.
+
+---
+
+## 3. Bugs found in the EE export code (all fixed before production)
+
+| # | Bug | How it was found | Fix | Verification | Outputs affected |
+|---|---|---|---|---|---|
+| 1 | **Cropland asset projection (first form).** The cropland assets carried their own sinusoidal WKT rather than MODIS's, so weights and EVI pixels were misaligned within each cell. | Comparing weighted bands with exact native-pixel values: mean error ~165 EVI units in partly cloudy cells, some above every input pixel | First `reproject`. Replaced by putting the MODIS image first in the product, which sets the output grid; `reproject` caused global failures (cost guide) | Mean error dropped to ~16 (cell-edge noise). Operand-order version identical in 1,090 cells | Kenya test files only |
+| 2 | **No data written as 0.** EE ignored the export `noData` option, so masked cells came out as 0. | The QA notebook showed ~606,000 zero cell-dates in evi_cropw (no cropland) and ~64,000 in evi/doy (cloud or water) | `unmask(−32768)` before export | Tiny coastal export: 0 exact zeros, water blank in every band. Notebook integrity check added | All files before commit 625002b |
+| 3 | **Cropland weights shifted north/south.** The uploaded assets' WKT has an "unknown" datum, and EE shifted it relative to MODIS's. The shift grows with latitude: ~0.5 km in Kenya (which is why the Kenya tests looked fine), 10–25 km at mid-latitudes. | The QA script's shift check: weights matched GLAD best after moving 2–4 rows | Relabel the projection (`changeProj`), no resampling | Interactive: 100% pixel-equal to the local files in Hungary, Kansas, Brazil, Kenya and Siberia. Re-export of 4 rectangles: r = 0.992–0.997 at zero shift (was 0.62) | Cropland bands of every export before commit e7da859 (10 test rectangles, Kenya tests). Unmasked bands unaffected |
+| 4 | **doy across the new year.** The last composite (2014-12-19) mixes Dec 19–31 with Jan 1–3, so mean days such as (360 + 2)/2 were meaningless. | Range check: doy outside its composite's window in up to ~34,000 cells per rectangle | Days before the composite start get the year length added (Jan 1 → 366) | Every doy now within 0–16 days of its composite start | doy on 2014-12-19 only |
+
+Two further results from the 10-rectangle test (2026-12-10):
+- **Exact zeros in EVI are real.** Across 10 rectangles, raw value 0 occurs 894 times, against 660–998 times for each of −2, −1, +1 and +2, mostly over water edges and bare ground in clear cells. A no-data leak would produce tens of thousands of zeros, concentrated in cloudy cells.
+- **The fix changed only what it should.** In the re-exported rectangles (r020, r077), `evi` and `good_pct` are 100% identical to the earlier export, doy differs only on 2014-12-19, and cropland bands differ in about half the cells at 42°N and about 18% at 12°N, matching the latitude pattern of bug 3.
+
+---
+
+## 4. Bug found in the local cropland reference (fixed during this QA)
+
+**Symptom.** The rectangle QA flagged six rectangles in the US Plains, Mexico and the US Midwest. They had 16,000–33,000 cell-dates where EE assigned cropland weight above 1% of the cell, but the local 5 km map (`crop_max_5km`) said 0%.
+
+**Diagnosis.** The two sides disagreed, so neither could be assumed right. I computed the exact cropland share of every cell in a 30 × 60-cell window by supersampling. The 250 m cropland layer was sampled at 100 m points over each 5 km cell; the grid is equal-area, so equal point weights are exact area weights. Results:
+
+| Window | EE `cropw_sum` vs exact | Old local share vs exact |
+|---|---|---|
+| Texas/New Mexico (36°N, 106°W) | mean error 0.007 pp, max 0.99, r = 0.9998 | mean 0.18 pp, **max 20.6**, r = 0.898 |
+
+**EE was right; the local reference was wrong.** The local layer had been built with `gdalwarp -r average` straight from 250 m to 5 km. GDAL's average uses the bounding box of each output cell's footprint in the source projection. The MODIS sinusoidal grid is sheared relative to the equal-area grid by about |longitude| × sin(latitude) (about 45° in Texas, much more in Siberia and Canada). There the bounding box covers parts of neighbouring cells. Cropland was moved between neighbours, not lost: the global total changed by 0.03%.
+
+**Fix.** `make_crop_cells.py` now samples the 250 m layer at 125 m points on the 5 km grid (40 × 40 per cell, nearest pixel) and averages them. Tested against the exact calculation in five windows:
+
+| Window | Old: mean / max error (pp), r | New: mean / max error (pp), r |
+|---|---|---|
+| r027 Texas/New Mexico | 0.18 / 20.6, 0.898 | 0.010 / 0.86, 0.9997 |
+| r014 US Midwest | 0.59 / 25.7, 0.926 | 0.032 / 1.25, 0.9998 |
+| r012 Russia/Kazakhstan, 53°N | 2.85 / 13.9, 0.991 | 0.37 / 1.87, 0.9999 |
+| r062 Arabian Peninsula (low shear) | 0.07 / 6.0, 0.999 | 0.008 / 0.90, 1.0000 |
+| r065 Thailand | 1.89 / 18.1, 0.993 | 0.12 / 1.27, 1.0000 |
+
+**How big the old error was, by shear** (all cells with any cropland):
+
+| Shear (\|lon\| in rad × sin\|lat\|) | Cells | Mean \|old − new\| | Cells off by >5 pp |
+|---|---|---|---|
+| 0–0.2 | 509,429 | 0.39 pp | 0.3% |
+| 0.2–0.5 | 452,353 | 1.73 pp | 9.2% |
+| 0.5–1 | 599,723 | 2.90 pp | 19.7% |
+| 1–2 | 410,753 | 4.17 pp | 30.0% |
+
+**What it affects:**
+- **EE exports: not affected.** EE does its own exact area averaging. The 2015-map rectangles that differed from the old reference all pass against the new one: shift 0, no weight in zero-cropland cells.
+- **Which cells were exported:** the export plan was built from the old `crop_max_5km`. With the corrected layer, only 19 cells with ≥1% cropland fall outside the 173 rectangles, each with at most 4% cropland, about 0.00006% of all cropland. They are single cells in 16 separate places (Siberia, Ladakh, Kazakhstan, northern and central Australia, Fiji and a few others; the only neighbours are a pair in Australia and three cells in Fiji). No cell with ≥5% cropland is missed, and none can pass the 25% analysis rule. To keep the set complete anyway, for robustness runs without the cropland threshold, `grid_pieces.py patch` added 16 small rectangles around them (r173–r188, about 0.001 EECU-h by the cost model) to the plan. They were exported with the rest of 2014.
+- **The ≥25% cropland classification:** under the corrected layer, 23,805 cells switch from non-cropland to cropland and 28,024 the other way, out of about 679,000 (about 7.6%, concentrated at high shear), compared with the *old* 5 km layer. **No event screen or sample count used the old layer.** The early screens used GLAD's own 3 km product, which is on a latitude/longitude grid with no shear relative to EPSG:6933, so it wasn't affected. The 3 km layer agrees with the corrected 5 km shares at r = 0.997–0.998 at every shear level (old layer: down to 0.981), and the ≥25% flag agrees in 98.6% of cells. Only the export plan, the QA reference and the QA notebook used the old layer, and all three have been checked or rerun. The event screen has also been rerun with the corrected 5 km shares (`code/grid_event_screen.py`, `code/grid_screen_tables.py`). Per-event cropland cell counts agree with the 3 km version at r = 1.000, with totals 0.1–0.4% lower. The main design count (window 1 before / 2 after, footprint ≤75% of the country, both statuses inside cropland, ≥10 cropland control cells of each status) is 240 events in 51 countries, against 239 (51) with the 3 km layer. The 3 km rerun reproduces the original screen tables exactly.
+- **The EE asset `glad_modis250/crop_max_5km`** is stale. It is only used with `--min-crop-pct > 0`, which the production runs don't use; it should be re-uploaded to avoid accidental use. The 250 m `cropfrac_*` assets that every export reads are unaffected: they were built locally with an exact 30 m → 250 m aggregation, and check 2.8 shows they match EE's own aggregation.
+- The old files are kept in `data/cropland/GLAD-modis250/old_gdalwarp_average/`.
+
+---
+
+## 5. QA of the production rectangles (80 of 173 so far)
+
+Two scripts run over every downloaded rectangle: `code/qa_rect_exports.py` (checks A–I) and `code/qa_grid_extra.py` (checks J–N). Results below are for r000–r079, which cover the northern part of the plan: rectangle centres from about 70°N down to 11°N (cells reach just below 10°N), including North and Central America, Europe, Russia, Central and South Asia, China, North Africa and the Middle East.
+
+### 5.1 Per-rectangle checks (A–G): all 80 pass
+
+| Check | What it tests | Result |
+|---|---|---|
+| A Structure | CRS, cell size, origin at the plan's row/column, shape, 161 bands, int16, one file per rectangle | 80/80 OK |
+| B Coverage | Land cells with EVI on at least one date. Ocean cells must have no data | 99.3–100% of land cells. Every ocean cell has no data |
+| C No data | Exact zeros in evi and evi_cropw. EVI missing when no pixel is good | Zeros ≤ 0.03% of values (real values, Section 3) |
+| D Ranges | EVI in [−0.2, 1]; good_pct 0–100; doy within 0–16 days of its composite start; cropw_sum 0–466 | 0 values out of range in any rectangle |
+| E Cropland | Shift check vs the 5 km map; weight in cells with no cropland; correlation of the clearest date's cropw_sum/466 with the cropland share; 2011 vs 2015 map | Best match at zero shift everywhere. No weight above 1% of a cell without cropland. r = 0.96–0.999 (lower values only in rectangles with very little cropland). 2011 vs 2015 evi_cropw r ≥ 0.97 |
+| F Tiling | EVI jumps across the 64-cell compute-piece boundaries vs elsewhere | 78/80 at ratio ≤ 1.5. Two flags (r062 Arabian Peninsula/Red Sea, ratio 1.57; r073 Central America coast, 1.97) are **false positives**: per date, the jump across the boundary equals the jump one column inside, and the boundary columns rank at the 32nd–85th percentile of all column pairs. These rectangles have steep east–west gradients (desert to highlands, coastline) |
+| G Seasonality | Mean land EVI by month | Northern growing seasons peak June–August. Sahara flat at ~0.08. Tropical rectangles flat or bimodal as expected |
+
+### 5.2 Cross-band and large-area checks (J–N)
+
+| Check | Result |
+|---|---|
+| J1 EVI vs good_pct | 0 cell-dates with good pixels but no EVI. 266,663 of 53.7M EVI values (0.5%) have good_pct stored as 0. Those cells have under 0.5% good pixels (1–2 pixels), and good_pct is stored as a whole percent. Never missing. |
+| J2 evi_cropw vs cropw_sum | 0 cell-dates with weight but no evi_cropw. 1.45M of 52.8M (2.7%) have cropw_sum stored as 0, meaning under 0.05 effective pixels (stored × 10, rounded). |
+| J3 Weight within clear pixels | 12,232 of 51.4M cell-dates (0.02%) exceed good_pct × 466 by at most 2.4 pixels, the size of good_pct's rounding (0.5% × 466 = 2.3). |
+| J4 Weight within cell cropland | 0.2% exceed the cell's cropland share by up to 2.55 pp, which is the residual error of the local reference. |
+| K Pure cropland cells | Where a cell is ≥95% cropland and ≥95% clear, evi_cropw should equal evi. 1,041,358 cell-dates: mean difference 0.0012; none over 0.05. |
+| L Repeated dates | No two dates identical in any rectangle. |
+| M Seams between rectangles | 66 shared edges with ≥50 cells: edge/inside jump ratio median 1.02 (10th–90th percentile 0.85–1.16, maximum 1.33). None over 1.5. |
+| N Clear sky by latitude | Mean clear dates out of 23: 6.8 at 70–80°N, 14.2 at 60–70°N, 16.8 at 50–60°N, 19.5 at 40–50°N, 22.3 at 10–40°N. Cells with no clear date all year: ≤0.7% of land cells below 70°N. |
+
+**Implication for analysis.** Values resting on very few pixels exist (J1, J2), so set minimums on `good_pct` and `cropw_sum` before using a cell-date. See `docs/analysis_notes.md` for retention at each threshold and how to choose one.
+
+### 5.3 Stitching
+
+`code/stitch_grid_year.py` builds one virtual raster (VRT) over the whole grid from the rectangle files, plus a mask `_inplan.tif` (1 = inside a plan rectangle). With the mask, "never exported" can be told apart from "exported, but no clear observation all year". Before stitching it checks:
+- every plan rectangle is present exactly once;
+- band lists are identical;
+- each file sits at its planned rows and columns;
+- no two rectangles overlap.
+
+After stitching, it reads values back through the VRT. On 80 rectangles: 0 of 4,121,600 values differ from the source files, and 300 of 300 sampled outside-plan cells are no data.
+
+### 5.4 PENDING (after all 173 rectangles are downloaded)
+
+- [ ] Checks A–N on rectangles r080–r172: tropics, Southern Hemisphere, Oceania and the dateline rectangles. Also the 16 patch rectangles r173–r188.
+- [ ] Seams across all neighbour pairs (M), including the North/South Hemisphere rectangles.
+- [ ] Overlap check (I): r098 vs the independent Kenya export (expected 100% identical, as in the 10-rectangle test).
+- [ ] Clear sky (N) for the tropics: expect the lowest clear-date counts in the equatorial belt and monsoon Asia.
+- [ ] Full stitch with `--tif`; check file size and that the plan mask covers every cell with ≥1% cropland except the 19 noted in Section 4.
+- [ ] Global integrity: share of in-plan land cells never clear all year, by region.
+
+---
+
+## 6. Known limitations (not bugs)
+
+- **Cell-edge pixels.** A 250 m pixel that straddles two cells counts toward both, in proportion to its overlap. Against an exact polygon average, this causes differences of up to EVI 0.0003.
+- **Rounding.** good_pct is stored as a whole percent and cropw_sum to 0.1 pixel. See J1–J3.
+- **Cropland maps are 4-yearly.** Each event uses the GLAD map from before its year for its whole window. The 2011 and 2015 bands agree closely (r ≥ 0.97 in evi_cropw), and they differ where cropland changed.
+- **Composite dates.** Each MODIS date labels a 16-day window; pixels within a cell can come from different days. `doy` gives the cell's mean acquisition day.
+- **High-latitude winter.** Above 70°N there are few clear dates (snow and polar night), but there is almost no cropland there.
+
+## 7. Scripts and reproducibility
+
+| Script | Role |
+|---|---|
+| `code/ee_recovery_pilot.py grid-extract` | Builds and launches the EE exports; checks each compute piece's input size before launch |
+| `code/grid_pieces.py` | Footprint model and the rectangle plan |
+| `code/glad_to_modis250.py`, `code/make_crop_cells.py` | Local cropland layers (250 m shares, 5 km shares, crop_max) |
+| `code/qa_rect_exports.py`, `code/qa_grid_extra.py` | Checks A–I and J–N |
+| `code/stitch_grid_year.py` | Stitch plus integrity checks |
+| `code/compare_rect_costs.py` | Actual vs estimated EECU per rectangle |
