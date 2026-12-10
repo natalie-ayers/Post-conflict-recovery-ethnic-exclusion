@@ -570,7 +570,14 @@ def load_cropmask(ee, project, epoch, folder=None):
     # partly cloudy cells (Kenya 2014: mean error ~165 EVI units vs exact native values). An explicit
     # .reproject(MODIS) gave correct values but fails on global exports ("Reprojection output too large" at high
     # latitudes), so the operand order does the job instead (no size limit).
-    return ee.Image(asset).divide(100)
+    # The asset's WKT is the MODIS sphere (R 6371007.181) with an "unknown" datum, and Earth Engine converts between
+    # it and SR-ORG:6974 as if they were different datums: the cropland weights landed 18-25 km north/south of their
+    # place at mid-latitudes (~0.5 km in Kenya; the grid itself is identical to MODIS's to 1e-8 m). changeProj
+    # relabels the asset as SR-ORG:6974 without resampling, so each asset pixel sits on its own MODIS pixel (checked
+    # by sampling in Hungary, Kansas, Brazil and Kenya: 100% of pixels equal the local file). Exports made before
+    # this fix (all through Dec 10 2026) have misplaced cropland bands; their evi/good_pct/doy bands are unaffected.
+    img = ee.Image(asset)
+    return img.changeProj(img.projection(), modis_projection(ee)).divide(100)
 
 
 def grid_cropland(args):
@@ -600,6 +607,19 @@ def vi_bands(ndvi):
     return ["evi", "ndvi"] if ndvi else ["evi"]
 
 
+def modis_doy(ee, img):
+    """Pixel observation day, continuous across the year end. The last composite of a year (starting ~Dec 19) holds
+    days 353-366 and 1-3 of the next year; averaging those raw values gave meaningless mid-year days in 2014 (10
+    test rectangles: up to ~34,000 cells per rectangle on 2014-12-19). Days before the composite's start day are
+    counted into the next year instead (Jan 1 -> 366, or 367 after a leap year), so cell means stay in the window."""
+    start = ee.Date(img.get("system:time_start"))
+    start_doy = start.getRelative("day", "year").add(1)
+    y = start.get("year")
+    year_len = ee.Date.fromYMD(y.add(1), 1, 1).difference(ee.Date.fromYMD(y, 1, 1), "day")
+    doy = img.select("DayOfYear")
+    return doy.where(doy.lt(ee.Image.constant(start_doy)), doy.add(ee.Image.constant(year_len)))
+
+
 def modis_vi(ee, img, ndvi=False):
     """Unmasked bands: evi (+ ndvi with --ndvi), good_pct, doy. NDVI is off by default: the main analysis uses EVI only."""
     qa = img.select("SummaryQA")
@@ -608,7 +628,7 @@ def modis_vi(ee, img, ndvi=False):
     return ee.Image.cat(
         to_grid(vi.updateMask(good)).rename(vi_bands(ndvi)),
         to_grid(good).multiply(100).rename("good_pct"),
-        to_grid(img.select("DayOfYear").updateMask(good)).rename("doy"),
+        to_grid(modis_doy(ee, img).updateMask(good)).rename("doy"),
     ).round().toInt16()
 
 
@@ -688,7 +708,7 @@ def modis_combined(ee, img, masks, ndvi):
     good = img.select("SummaryQA").lte(1)
     evi, ndvi_b = img.select("EVI"), img.select("NDVI")
     parts = [evi.updateMask(good).rename("evi"), ndvi_b.updateMask(good).rename("ndvi"), good.rename("good"),
-             img.select("DayOfYear").updateMask(good).rename("doy")]
+             modis_doy(ee, img).updateMask(good).rename("doy")]
     for e, frac in masks.items():
         crop_good = good.And(frac.gt(CROPLAND["frac_min"]))
         w = good.multiply(frac).updateMask(good)  # MODIS first (see load_cropmask)
