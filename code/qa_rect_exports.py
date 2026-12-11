@@ -2,7 +2,7 @@
 
     python code/qa_rect_exports.py grid_modis_terra_2014_comb [--kenya grid_modis_terra_2014_comb_kenya_w_nondvi]
 
-Reads data/derived/satellite_grid/raw/<task>_rNNN.tif + band_index/<task>_rNNN.json. Checks, per rectangle:
+Reads data/derived/satellite_grid/raw/<year>/<task>_rNNN.tif + band_index/<task>_rNNN.json. Checks, per rectangle:
   A structure   CRS, transform = grid origin + export rows/cols, shape, band count, dtype, one file per rectangle
   B coverage    land cells with EVI on some date; ocean cells with data (should be ~0); land never clear all year
   C no-data     exact zeros in evi / evi_cropw (should be ~0); evi missing where good_pct == 0
@@ -28,6 +28,13 @@ import rasterio
 ROOT = Path(__file__).resolve().parent.parent
 GRID_DIR = ROOT / "data/derived/satellite_grid"
 RAW = GRID_DIR / "raw"
+
+
+def raw_dir(task):
+    """Rectangle files live in raw/<year>/ (e.g. raw/2014/); older and test files may sit directly in raw/."""
+    m = re.search(r"_(\d{4})_", task)
+    d = RAW / m.group(1) if m else RAW
+    return d if d.is_dir() and any(d.glob(f"{task}*.tif")) else RAW
 CROP = ROOT / "data/cropland/GLAD-modis250"
 PX = (5000 / 231.656358264) ** 2  # MODIS pixels per 5 km cell (~466)
 SHARD = 64
@@ -35,7 +42,7 @@ SHARD = 64
 
 def load(task):
     idx = json.loads((GRID_DIR / "band_index" / f"{task}.json").read_text())
-    files = sorted(RAW.glob(f"{task}*.tif"))
+    files = sorted(raw_dir(task).glob(f"{task}*.tif"))
     with rasterio.open(files[0]) as s:
         a = s.read()
         meta = dict(crs=s.crs.to_epsg(), transform=s.transform, shape=s.shape, count=s.count, dtype=s.dtypes[0],
@@ -235,6 +242,8 @@ def seams(rects, out):
                         continue
                     ea = np.nanmean(a.series("evi")[:, r0 - a.rows[0]:r1 - a.rows[0] + 1], 0)
                     eb = np.nanmean(b.series("evi")[:, r0 - b.rows[0]:r1 - b.rows[0] + 1], 0)
+                    if ea.shape[1] < 2:  # one-cell-wide rectangle: no jump inside to compare with
+                        continue
                     edge, inner = np.abs(eb[:, 0] - ea[:, -1]), np.abs(ea[:, -1] - ea[:, -2])
                 elif kind == "below" and b.rows[0] == a.rows[1] + 1:
                     c0, c1 = max(a.cols[0], b.cols[0]), min(a.cols[1], b.cols[1])
@@ -242,6 +251,8 @@ def seams(rects, out):
                         continue
                     ea = np.nanmean(a.series("evi")[:, :, c0 - a.cols[0]:c1 - a.cols[0] + 1], 0)
                     eb = np.nanmean(b.series("evi")[:, :, c0 - b.cols[0]:c1 - b.cols[0] + 1], 0)
+                    if ea.shape[0] < 2:
+                        continue
                     edge, inner = np.abs(eb[0] - ea[-1]), np.abs(ea[-1] - ea[-2])
                 else:
                     continue
@@ -289,7 +300,7 @@ def main():
     ap.add_argument("--kenya", default="grid_modis_terra_2014_comb_kenya_w_nondvi")
     ap.add_argument("--rects", help="comma list, default every downloaded rectangle")
     a = ap.parse_args()
-    ids = sorted({re.search(r"_(r\d{3})", f.name).group(1) for f in RAW.glob(f"{a.task}_r[0-9][0-9][0-9]*.tif")})
+    ids = sorted({re.search(r"_(r\d{3})", f.name).group(1) for f in raw_dir(f"{a.task}_r").glob(f"{a.task}_r[0-9][0-9][0-9]*.tif")})
     if a.rects:
         ids = [i for i in ids if i in a.rects.split(",")]
     out, flags, rects = [], {}, []

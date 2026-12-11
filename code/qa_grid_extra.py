@@ -28,7 +28,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("task")
     a = ap.parse_args()
-    ids = sorted({re.search(r"_(r\d{3})", f.name).group(1) for f in q.RAW.glob(f"{a.task}_r[0-9][0-9][0-9]*.tif")})
+    ids = sorted({re.search(r"_(r\d{3})", f.name).group(1) for f in q.raw_dir(f"{a.task}_r").glob(f"{a.task}_r[0-9][0-9][0-9]*.tif")})
     tot = defaultdict(float)
     flags = []
     seam_ratio, seam_n = [], 0
@@ -89,12 +89,16 @@ def main():
                 if r0 > r1:
                     continue
                 ea, eb = ma[r0 - ra[0]:r1 - ra[0] + 1], mb[r0 - rb[0]:r1 - rb[0] + 1]
+                if ea.shape[1] < 2:  # one-cell-wide rectangle: no jump inside to compare with
+                    continue
                 edge, inner = np.abs(eb[:, 0] - ea[:, -1]), np.abs(ea[:, -1] - ea[:, -2])
             elif rb[0] == ra[1] + 1:
                 c0, c1 = max(ca[0], cb[0]), min(ca[1], cb[1])
                 if c0 > c1:
                     continue
                 ea, eb = ma[:, c0 - ca[0]:c1 - ca[0] + 1], mb[:, c0 - cb[0]:c1 - cb[0] + 1]
+                if ea.shape[0] < 2:
+                    continue
                 edge, inner = np.abs(eb[0] - ea[-1]), np.abs(ea[-1] - ea[-2])
             else:
                 continue

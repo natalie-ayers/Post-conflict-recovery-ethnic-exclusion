@@ -1,4 +1,4 @@
-# How we cut a global Earth Engine extraction from ~625 to ~119 EECU-hours a year (and what didn't help)
+# How we cut a global Earth Engine extraction from ~625 to ~117 EECU-hours a year (and what didn't help)
 
 *What we learned fitting a global MODIS-to-grid extraction into a 1,000 EECU-hour/month quota, so you don't have to rerun the experiments yourself.*
 
@@ -22,7 +22,7 @@ The account had a noncommercial **Contributor quota of 1,000 EECU-hours a month*
 |---|---|
 | First estimate, from a small test box scaled by land area | 58 (badly wrong) |
 | What the naive global export actually cost | ~625 projected; it failed at 385 with no output |
-| Final: fewer computed quantities + only grid tiles with cropland, as separate rectangle tasks | **119** (measured on 80 of 173 tasks: 84.0 actual vs 84.2 estimated) |
+| Final: fewer computed quantities + only grid tiles with cropland, as separate rectangle tasks | **117** measured (all 189 tasks: 117.2 actual vs 119.1 estimated) |
 
 ---
 
@@ -45,7 +45,7 @@ That last point also explains the most common failure of global jobs, **`Reproje
 
 For each compute tile of your export, transform its boundary into the input projection (sample points along the edges, not just the corners), take the bounding box and count input pixels. Add these counts over all tiles.
 
-In our case, EECU-seconds ≈ 1,418 × (input pixels / 18.4 M) × 1.13. This was calibrated on a Kenya-sized test. It predicted **551 EECU-h** for the global year that was heading for ~625. On 80 production tasks it predicted 84.2 EECU-h against 84.0 actual.
+In our case, EECU-seconds ≈ 1,418 × (input pixels / 18.4 M) × 1.13. This was calibrated on a Kenya-sized test. It predicted **551 EECU-h** for the global year that was heading for ~625. For the full production year (189 tasks) it predicted 119.1 EECU-h against 117.2 actual. Individual tasks ranged from 0.43× to 2.0× the estimate (median 0.85×), so trust the model for totals, not for single tasks.
 
 The same model also predicts the "Reprojection output too large" failures. It reproduced all three of ours to within 3 pixels. **Run it before every launch**, and refuse any tile above a size you know works. For us that was ~32 million input pixels, the largest piece of a test that succeeded.
 
@@ -70,7 +70,7 @@ Dropping one cropland method saved ~30%. Dropping NDVI (kept only for a later ro
 
 **Tip:** a weighted mean Σ(x·w)/Σ(w) needs two averaged quantities, the weighted values and the weights. Store the weight sum too: it tells you how much cropland is behind each value.
 
-**2. Only compute tiles you need, as separate rectangle tasks.** We split the grid into 64 × 64-cell pieces (~320 km) and kept only pieces containing ≥1% cropland. We grouped those into **173 rectangles** with no empty pieces and exported each rectangle as its own task. Stitching them back locally is a one-liner (`gdalbuildvrt`). This cut the global year from ~625 to ~119 EECU-h.
+**2. Only compute tiles you need, as separate rectangle tasks.** We split the grid into 64 × 64-cell pieces (~320 km) and kept only pieces containing ≥1% cropland. We grouped those into **173 rectangles** with no empty pieces and exported each rectangle as its own task (plus 16 one- or two-cell "patch" tasks for stray cropland cells found later; together they cost almost nothing). Stitching them back locally is a one-liner (`gdalbuildvrt`). This cut the global year from ~625 to ~117 EECU-h.
 
 | Rectangle plan | Rectangles | Est. EECU-h/year |
 |---|---|---|
@@ -105,8 +105,8 @@ Note how often **wall time and EECU moved in opposite directions**. EE paralleli
 
 1. **Don't scale a small test by land area.** Our 58 EECU-h/year estimate scaled the Kenya test by land cells (×150). It missed ocean tiles, which are computed even though they're empty, and the ~1.8× extra input from shear at high latitudes. The real figure was ~10× higher.
 2. **Don't project from task progress.** EE's progress percentage isn't linear in cost. Mid-run projections of 1.3× the estimate ended at 0.72×.
-3. **Small samples of the final job can still mislead.** Our 14-rectangle test came in at 0.76× the model estimate, and the full set came in at **1.00×**. The test rectangles weren't a representative mix. Budget with the model, not the sample ratio.
-4. **Quota maths:** EE ran **2 tasks at a time** on our account, so 173 tasks take about 16 hours of wall time for ~119 EECU-h. A long queue that looks stalled usually isn't; refresh the task list.
+3. **Small samples of the final job can still mislead.** Our 14-rectangle test came in at 0.76× the model estimate, and the full set came in at **0.98×**. The test rectangles weren't a representative mix. Budget with the model, not the sample ratio.
+4. **Quota maths:** EE ran **2 tasks at a time** on our account, so our 189 tasks took about 17.5 hours of wall time for 117 EECU-h. A long queue that looks stalled usually isn't; refresh the task list.
 
 ---
 
@@ -134,4 +134,4 @@ These don't save EECU directly, but each one would have forced a full re-run if 
 7. **Before the big run, test interactively in several latitude and longitude bands:** alignment against native pixels, no-data coding, edge cells. Then run a few production tasks and QA them before launching the rest.
 8. **Budget from the model,** and track actual against estimated cost per task as the run goes.
 
-With all of this, one global year of the full product (7 bands × 23 dates over every cropland tile on Earth) costs ~119 EECU-h. That's about 12% of a monthly Contributor quota, against ~60% for the naive version, which also didn't finish.
+With all of this, one global year of the full product (7 bands × 23 dates over every cropland tile on Earth) costs ~117 EECU-h. That's about 12% of a monthly Contributor quota, against ~60% for the naive version, which also didn't finish.

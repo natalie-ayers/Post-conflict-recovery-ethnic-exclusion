@@ -2,7 +2,7 @@
 
     python code/stitch_grid_year.py grid_modis_terra_2014_comb_fix [--plan <json>] [--tif] [--allow-missing]
 
-Inputs:  data/derived/satellite_grid/raw/<task>_rNNN.tif and band_index/<task>_rNNN.json, one per plan rectangle.
+Inputs:  data/derived/satellite_grid/raw/<year>/<task>_rNNN.tif and band_index/<task>_rNNN.json, one per plan rectangle.
 Outputs (data/derived/satellite_grid/stitched/):
   <task>.vrt            all rectangles as one raster covering the whole grid (GRID: row 0, col 0 = the grid origin), so
                         pixel (row, col) is grid cell (row, col) as in every local layer. Cells outside every
@@ -32,6 +32,13 @@ from ee_recovery_pilot import GRID, GRID_NODATA  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 GRID_DIR = ROOT / "data/derived/satellite_grid"
 RAW = GRID_DIR / "raw"
+
+
+def raw_dir(task):
+    """Rectangle files live in raw/<year>/ (e.g. raw/2014/); older and test files may sit directly in raw/."""
+    m = re.search(r"_(\d{4})_", task)
+    d = RAW / m.group(1) if m else RAW
+    return d if d.is_dir() and any(d.glob(f"{task}*.tif")) else RAW
 OUT = GRID_DIR / "stitched"
 DEFAULT_PLAN = GRID_DIR / "plans/modis_crop1_shard64_gap0.json"
 
@@ -45,7 +52,7 @@ def main():
     a = ap.parse_args()
     plan = json.loads(Path(a.plan).read_text())
     rects = {r["id"]: r for r in plan["rectangles"]}
-    files = {re.search(r"_(r\d{3})\.tif$", f.name).group(1): f for f in sorted(RAW.glob(f"{a.task}_r[0-9][0-9][0-9].tif"))}
+    files = {re.search(r"_(r\d{3})\.tif$", f.name).group(1): f for f in sorted(raw_dir(a.task).glob(f"{a.task}_r[0-9][0-9][0-9].tif"))}
     problems = []
     missing = sorted(set(rects) - set(files))
     extra = sorted(set(files) - set(rects))
@@ -108,11 +115,12 @@ def main():
         for rid, f in files.items():
             r = rects[rid]
             with rasterio.open(f) as s:
+                h, w = min(8, s.height), min(8, s.width)  # patch rectangles can be a single cell
                 for _ in range(5):
-                    i = rng.integers(0, s.height - 8)
-                    j = rng.integers(0, s.width - 8)
-                    src = s.read(window=Window(j, i, 8, 8))
-                    got = v.read(window=Window(r["cols"][0] + j, r["rows"][0] + i, 8, 8))
+                    i = rng.integers(0, s.height - h + 1)
+                    j = rng.integers(0, s.width - w + 1)
+                    src = s.read(window=Window(j, i, w, h))
+                    got = v.read(window=Window(r["cols"][0] + j, r["rows"][0] + i, w, h))
                     nbad += int((src != got).sum())
                     ncell += src.size
         out_r, out_c = np.where(inplan == 0)

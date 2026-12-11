@@ -28,6 +28,6 @@ for d, s in sorted(latest.items()):
     act = (s.get("batch_eecu_usage_seconds") or 0) / 3600
     if s["state"] == "COMPLETED":
         te, ta = te + est[rid], ta + act
-    print(f"  {rid} {s['state']:10s} est {est[rid]:5.2f}  actual {act:5.2f}  ratio {act / est[rid]:.2f}  "
+    print(f"  {rid} {s['state']:10s} est {est[rid]:5.2f}  actual {act:5.2f}  ratio {act / est[rid] if est[rid] else float('nan'):.2f}  "
           f"{s.get('error_message', '')}")
 print(f"completed: est {te:.2f} EECU-h, actual {ta:.2f}, ratio {ta / te if te else float('nan'):.2f}")

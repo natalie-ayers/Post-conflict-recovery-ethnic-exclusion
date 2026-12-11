@@ -1,4 +1,4 @@
-"""Download grid-extract GeoTIFFs from the Drive folder ee_grid_exports to data/derived/satellite_grid/raw/.
+"""Download grid-extract GeoTIFFs from the Drive folder ee_grid_exports to data/derived/satellite_grid/raw/<year>/.
 
 Uses the Earth Engine login (its OAuth scopes include Drive), so no separate Drive setup is needed.
 Files already present with the same size are skipped.
@@ -7,6 +7,7 @@ Files already present with the same size are skipped.
     python code/fetch_grid_exports.py grid_modis_terra_2014_comb_r --list # only list what is on Drive
 """
 import argparse
+import re
 import io
 from pathlib import Path
 
@@ -55,7 +56,7 @@ def download(svc, f, dest):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("prefix")
-    p.add_argument("--out", type=Path, default=RAW_DIR)
+    p.add_argument("--out", type=Path, help="default raw/<year>/ for the year in the prefix, else raw/")
     p.add_argument("--list", action="store_true")
     a = p.parse_args()
     svc = drive_service()
@@ -69,6 +70,9 @@ def main():
             if f["name"] not in newest or f["modifiedTime"] > newest[f["name"]]["modifiedTime"]:
                 newest[f["name"]] = f
         files = sorted(newest.values(), key=lambda x: x["name"])
+    if a.out is None:
+        m = re.search(r"_(\d{4})_", a.prefix)
+        a.out = RAW_DIR / m.group(1) if m else RAW_DIR
     a.out.mkdir(parents=True, exist_ok=True)
     total = 0
     for f in files:
