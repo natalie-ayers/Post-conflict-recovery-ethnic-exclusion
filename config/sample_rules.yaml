@@ -1,0 +1,128 @@
+# Sample rules: which events, cells and groups enter the screen and the analysis.
+#
+# Scripts read these through code/rules.py; no rule is hard-coded in a script (CLAUDE.md rule 3).
+# Each rule has a `value` and a `history`. To change a rule, edit `value` and add a history entry with the date,
+# the new value and a one-line reason. The loader refuses to run if the last history value differs from `value`.
+# "Moved from <file>" entries record where a rule lived before this file existed (2026-12-14); the value was
+# unchanged by the move.
+
+shock_types:
+  # EM-DAT disaster type -> GDIS type name used in the footprint files. Only these count as shocks: they define
+  # the events and the contamination of inside and control cells.
+  value:
+    Flood: flood
+    Storm: storm
+    Earthquake: earthquake
+    Mass movement (wet): landslide
+    Volcanic activity: volcanic activity
+    Mass movement (dry): mass movement (dry)
+  history:
+    - date: 2026-12-14
+      value: {Flood: flood, Storm: storm, Earthquake: earthquake, Mass movement (wet): landslide, Volcanic activity: volcanic activity, Mass movement (dry): mass movement (dry)}
+      reason: "Moved from code/emdat_gadm.py HAZARDS: time-bounded shocks GDIS covers; drought and extreme temperature are not time-bounded; types missing from GDIS are left out so the EM-DAT extension stays comparable."
+
+non_shock_hazard_types:
+  # Other GDIS types, kept as names only. They are NOT shocks and do not count as contamination.
+  value:
+    Drought: drought
+    Extreme temperature: extreme temperature
+  history:
+    - date: 2026-12-14
+      value: {Drought: drought, Extreme temperature: extreme temperature}
+      reason: "Moved from code/emdat_gadm.py ALL_HAZARDS (the non-shock part)."
+
+epr_status_groups:
+  # EPR Core `status` -> inclusion group. "excluded" and "included" are compared; "other" is dropped.
+  value:
+    MONOPOLY: included
+    DOMINANT: included
+    SENIOR PARTNER: included
+    JUNIOR PARTNER: included
+    POWERLESS: excluded
+    DISCRIMINATED: excluded
+    SELF-EXCLUSION: excluded
+    IRRELEVANT: other
+    STATE COLLAPSE: other
+  history:
+    - date: 2026-12-14
+      value: {MONOPOLY: included, DOMINANT: included, SENIOR PARTNER: included, JUNIOR PARTNER: included, POWERLESS: excluded, DISCRIMINATED: excluded, SELF-EXCLUSION: excluded, IRRELEVANT: other, STATE COLLAPSE: other}
+      reason: "Moved from code/zone_overlay.py STATUS_GROUP (and the duplicate EXCLUDED_STATUSES in code/emdat_gadm.py)."
+
+footprint_group_min_share:
+  # A GeoEPR group is linked to a footprint only if its overlap is at least this share of the footprint's area.
+  value: 0.01
+  history:
+    - date: 2026-12-14
+      value: 0.01
+      reason: "Moved from code/zone_overlay.py MIN_SHARE."
+
+cropland_cell_min_pct:
+  # A 5 km cell is cropland if its cropland share is >= this (percent).
+  value: 25
+  history:
+    - date: 2026-12-14
+      value: 25
+      reason: "Moved from code/grid_event_screen.py CROP_SHARE; the design's cropland cell rule (docs/analysis_notes.md)."
+
+cropland_map_for_event:
+  # Which GLAD map an event uses, for its whole window. Only "latest_before_event_year" is implemented: the most
+  # recent map year strictly before the event year (the earliest map if none is earlier).
+  value: latest_before_event_year
+  history:
+    - date: 2026-12-14
+      value: latest_before_event_year
+      reason: "Moved from code/ee_recovery_pilot.py cropland_map_year(); design rule in docs/analysis_notes.md."
+
+windows:
+  # Years before and after the event year. Contamination by another shock anywhere in the window removes a cell.
+  value:
+    pm2: {before: 2, after: 2}
+    m1p2: {before: 1, after: 2}
+  history:
+    - date: 2026-12-14
+      value: {pm2: {before: 2, after: 2}, m1p2: {before: 1, after: 2}}
+      reason: "Moved from code/grid_event_screen.py WINDOWS."
+
+control_ring:
+  # Control cells: same-country land between gap_km and the outer edge, measured from the footprint's edge.
+  # Outer edge: ring area ~ area_mult x footprint area, using the equivalent-circle radius r = sqrt(area / pi):
+  # outer = sqrt(area_mult * r^2 + (r + gap_km)^2) - r, clipped to [min_outer_km, max_outer_km].
+  value: {gap_km: 25, area_mult: 2.0, min_outer_km: 50, max_outer_km: 250}
+  history:
+    - date: 2026-12-14
+      value: {gap_km: 25, area_mult: 2.0, min_outer_km: 50, max_outer_km: 250}
+      reason: "Moved from code/grid_event_screen.py GAP, MULT, MIN_OUT, MAX_OUT: the gap keeps spillovers out of controls; the cap keeps rings out of climatically different areas."
+
+screen_min_inside_cells:
+  # Minimum clean inside cells per status for an event to count (4 cells = 100 km2).
+  value: 4
+  history:
+    - date: 2026-12-14
+      value: 4
+      reason: "Moved from code/grid_screen_tables.py M_IN."
+
+screen_min_control_cells:
+  # Minimum same-country cropland control cells per status; the tables report each value (10 = 250 km2,
+  # 40 = 1,000 km2). The main design uses 10 (docs/analysis_notes.md).
+  value: [10, 40]
+  history:
+    - date: 2026-12-14
+      value: [10, 40]
+      reason: "Moved from code/grid_screen_tables.py (N in (10, 40))."
+
+footprint_cap_share:
+  # Drop events whose footprint covers more than this share of the country's land cells. Provisional; results are
+  # reported with and without the cap. Capped events still count as contamination.
+  value: [0.75]
+  history:
+    - date: 2026-12-14
+      value: [0.75]
+      reason: "Moved from code/grid_screen_tables.py --cap default; provisional design cap."
+
+screen_report_event_years:
+  # Extra table row: events in these years (first, last) that pass the main design.
+  value: [2011, 2018]
+  history:
+    - date: 2026-12-14
+      value: [2011, 2018]
+      reason: "Moved from code/grid_screen_tables.py (hard-coded 2011-2018 row)."

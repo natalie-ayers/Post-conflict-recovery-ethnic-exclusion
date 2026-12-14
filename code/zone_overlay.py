@@ -12,21 +12,19 @@ import geopandas as gpd
 import pandas as pd
 import shapely
 
+from rules import RULES
+
 ROOT = Path(__file__).resolve().parent.parent
 GEOEPR_PATH = ROOT / "data/ethnic-groups/GeoEPR-2023/GeoEPR-2023.shp"
 EPR_CORE_PATH = ROOT / "data/ethnic-groups/EPR-2023.csv"
 
 EQUAL_AREA_CRS = "EPSG:6933"
 SIMPLIFY_M = 250
-MIN_SHARE = 0.01
+MIN_SHARE = RULES["footprint_group_min_share"]  # config/sample_rules.yaml
 
 STATUS_ORDER = ["MONOPOLY", "DOMINANT", "SENIOR PARTNER", "JUNIOR PARTNER", "POWERLESS", "DISCRIMINATED",
                 "SELF-EXCLUSION", "IRRELEVANT", "STATE COLLAPSE"]
-STATUS_GROUP = {
-    "MONOPOLY": "included", "DOMINANT": "included", "SENIOR PARTNER": "included", "JUNIOR PARTNER": "included",
-    "POWERLESS": "excluded", "DISCRIMINATED": "excluded", "SELF-EXCLUSION": "excluded",
-    "IRRELEVANT": "other", "STATE COLLAPSE": "other",
-}
+STATUS_GROUP = RULES["epr_status_groups"]  # config/sample_rules.yaml
 
 
 def prep_geoms(gdf, simplify_m=SIMPLIFY_M):

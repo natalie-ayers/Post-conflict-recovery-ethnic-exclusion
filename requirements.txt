@@ -60,6 +60,7 @@ pyogrio==0.13.0
 pyparsing==3.3.3
 pyproj==3.8.0
 python-dateutil==4.0.0
+PyYAML==6.0.4
 pyzmq==27.3.0
 rasterio==1.5.2
 requests==2.34.2

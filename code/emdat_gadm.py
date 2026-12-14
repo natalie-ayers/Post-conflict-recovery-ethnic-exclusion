@@ -12,27 +12,18 @@ from pathlib import Path
 
 import pandas as pd
 
+from rules import RULES
+
 ROOT = Path(__file__).resolve().parent.parent
 EMDAT_PATH = ROOT / "data/disasters/EM-DAT-Archive/260430_emdat_archive.xlsx"
 EPR_CORE_PATH = ROOT / "data/ethnic-groups/EPR-2023.csv"
 COMPOSITION_PATH = ROOT / "data/derived/footprint_composition.csv"  # written by explore_epr_disaster_overlap.ipynb
 
-# Time-bounded shocks that GDIS covers, mapped to GDIS's names. Drought and extreme temperature are dropped (not
-# time-bounded shocks); wildfire, epidemic, infestation, glacial lake outburst, animal incident and impact aren't in
-# GDIS, so they're left out to keep the extension comparable.
-HAZARDS = {
-    "Flood": "flood",
-    "Storm": "storm",
-    "Earthquake": "earthquake",
-    "Mass movement (wet)": "landslide",
-    "Volcanic activity": "volcanic activity",
-    "Mass movement (dry)": "mass movement (dry)",
-}
-# All GDIS-covered types, including the non-shock ones. Used for control areas, which should avoid every
-# recorded disaster-affected area, not just the shocks being studied.
-ALL_HAZARDS = {**HAZARDS, "Drought": "drought", "Extreme temperature": "extreme temperature"}
-
-EXCLUDED_STATUSES = ["POWERLESS", "DISCRIMINATED", "SELF-EXCLUSION"]
+# Shock types (EM-DAT name -> GDIS name), the non-shock GDIS types and the EPR status groups are sample rules:
+# see config/sample_rules.yaml.
+HAZARDS = RULES["shock_types"]
+ALL_HAZARDS = {**HAZARDS, **RULES["non_shock_hazard_types"]}
+EXCLUDED_STATUSES = [k for k, v in RULES["epr_status_groups"].items() if v == "excluded"]
 
 # EM-DAT ISO3 -> Gleditsch-Ward code for EPR countries that never appear in GDIS (so the lookup learned
 # from GDIS doesn't cover them). Territories and microstates without a GW code stay unmapped ("not in EPR").

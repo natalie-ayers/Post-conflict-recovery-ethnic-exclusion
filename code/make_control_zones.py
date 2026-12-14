@@ -47,6 +47,7 @@ import shapely
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import emdat_gadm as eg  # noqa: E402
 import zone_overlay as zo  # noqa: E402
+from rules import RULES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DERIVED = ROOT / "data/derived"
@@ -289,10 +290,10 @@ if __name__ == "__main__":
     v1.add_argument("--min-part-km2", type=float, default=5)
     v1.add_argument("--min-zone-km2", type=float, default=25)
     v2 = sub.choices["v2"]
-    v2.add_argument("--gap-km", type=float, default=25, help="inner edge of the ring, km from the footprint")
-    v2.add_argument("--area-mult", type=float, default=2.0, help="target ring area as a multiple of footprint area")
-    v2.add_argument("--min-outer-km", type=float, default=50)
-    v2.add_argument("--max-outer-km", type=float, default=250)
+    v2.add_argument("--gap-km", type=float, default=RULES["control_ring"]["gap_km"], help="inner edge of the ring, km from the footprint")
+    v2.add_argument("--area-mult", type=float, default=RULES["control_ring"]["area_mult"], help="target ring area as a multiple of footprint area")
+    v2.add_argument("--min-outer-km", type=float, default=RULES["control_ring"]["min_outer_km"])
+    v2.add_argument("--max-outer-km", type=float, default=RULES["control_ring"]["max_outer_km"])
     v2.add_argument("--window", type=int, default=2, help="exclude footprints within +/- this many years")
     v2.add_argument("--excl-gap-km", type=float, default=0, help="also keep this far from other window footprints")
     v2.add_argument("--min-piece-km2", type=float, default=25, help="drop control pieces smaller than this")

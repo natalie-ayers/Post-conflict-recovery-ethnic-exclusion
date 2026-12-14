@@ -1,0 +1,16 @@
+# Processing settings: grid definition and technical parameters that change numbers but are not sample rules.
+# Scripts read these through code/rules.py. Note the date and reason for any change in the `changes` list.
+
+grid:
+  crs: EPSG:6933          # equal-area (EASE-Grid 2.0 global)
+  cell_km: 5
+  x0: -17367530.45        # west edge (m)
+  y0: 7342230.14          # north edge (m)
+
+event_screen:
+  footprint_simplify_m: 2000   # footprints and GeoEPR polygons simplified before rasterising to 5 km cells
+  epr_simplify_m: 2000
+
+changes:
+  - date: 2026-12-14
+    reason: "Created; values moved from code/grid_event_screen.py and code/grid_screen_tables.py, unchanged."

@@ -1,0 +1,58 @@
+path,kind,n_rows,n_cols,n_bands,columns,dtype,nodata,size_mb,modified
+ethnic-groups/EPR-2023.csv,table,4537,11,,gwid;statename;from;to;group;groupid;gwgroupid;umbrella;size;status;reg_aut,,,0.3,2026-12-08 04:52
+ethnic-groups/GeoEPR-2023/GeoEPR-2023.shp,vector,1684,11,,gwid;statename;from;to;group;groupid;gwgroupid;umbrella;sqkm;type;geometry,,,18.4,2026-12-08 03:38
+disasters/EM-DAT-Archive/260430_emdat_archive.xlsx,table,26946,47,,"DisNo.;Historic;Classification Key;Disaster Group;Disaster Subgroup;Disaster Type;Disaster Subtype;External IDs;Event Name;ISO;Country;Subregion;Region;Location;Origin;Associated Types;OFDA/BHA Response;Appeal;Declaration;AID Contribution ('000 US$);Magnitude;Magnitude Scale;Latitude;Longitude;River Basin;Start Year;Start Month;Start Day;End Year;End Month;End Day;Total Deaths;No. Injured;No. Affected;No. Homeless;Total Affected;Reconstruction Costs ('000 US$);Reconstruction Costs, Adjusted ('000 US$);Insured Damage ('000 US$);Insured Damage, Adjusted ('000 US$);Total Damage ('000 US$);Total Damage, Adjusted ('000 US$);CPI;Admin Units;GADM Admin Units;Entry Date;Last Update",,,7.8,2026-12-08 04:39
+disasters/EM-DAT-Archive/260430_emdat_columns.csv,table,47,2,,Column Name;Description,,,0.0,2026-12-08 04:39
+disasters/Geocoded-Disasters-GDIS/pend-gdis-1960-2018-disasterlocations-gpkg/pend-gdis-1960-2018-disasterlocations.gpkg,vector,39953,16,,id;country;iso3;gwno;geo_id;geolocation;level;adm1;adm2;adm3;location;historical;hist_country;disastertype;disasterno;geometry,,,5994.8,2026-12-08 04:19
+cropland/GLAD-3km/Global_cropland_3km_2003.tif,raster,5200,14000,1,,uint8,,6.7,2026-12-08 23:33
+cropland/GLAD-3km/Global_cropland_3km_2007.tif,raster,5200,14000,1,,uint8,,6.6,2026-12-08 23:33
+cropland/GLAD-3km/Global_cropland_3km_2011.tif,raster,5200,14000,1,,uint8,,6.7,2026-12-08 23:33
+cropland/GLAD-3km/Global_cropland_3km_2015.tif,raster,5200,14000,1,,uint8,,6.8,2026-12-08 23:33
+cropland/GLAD-3km/Global_cropland_3km_2019.tif,raster,5200,14000,1,,uint8,,7.1,2026-12-08 23:33
+cropland/GLAD-modis250/crop_max_5km.tif,raster,2937,6948,1,,uint8,,1.5,2026-12-10 16:07
+cropland/GLAD-modis250/cropfrac_2003.tif,raster,72001,172801,1,,uint8,,422.0,2026-12-09 08:10
+cropland/GLAD-modis250/cropfrac_2007.tif,raster,72001,172801,1,,uint8,,414.3,2026-12-09 08:11
+cropland/GLAD-modis250/cropfrac_2011.tif,raster,72001,172801,1,,uint8,,418.9,2026-12-09 08:11
+cropland/GLAD-modis250/cropfrac_2015.tif,raster,72001,172801,1,,uint8,,432.3,2026-12-09 08:11
+cropland/GLAD-modis250/cropfrac_2019.tif,raster,72001,172801,1,,uint8,,453.3,2026-12-09 08:11
+cropland/GLAD-modis250/grid5km/cropshare_5km_2003.tif,raster,2937,6948,1,,float32,-1.0,6.0,2026-12-10 16:07
+cropland/GLAD-modis250/grid5km/cropshare_5km_2007.tif,raster,2937,6948,1,,float32,-1.0,5.9,2026-12-10 16:07
+cropland/GLAD-modis250/grid5km/cropshare_5km_2011.tif,raster,2937,6948,1,,float32,-1.0,6.0,2026-12-10 16:07
+cropland/GLAD-modis250/grid5km/cropshare_5km_2015.tif,raster,2937,6948,1,,float32,-1.0,6.1,2026-12-10 16:07
+cropland/GLAD-modis250/grid5km/cropshare_5km_2019.tif,raster,2937,6948,1,,float32,-1.0,6.4,2026-12-10 16:07
+derived/control_zones_v1.csv,table,587,16,,zone_id;zone_type;source;control_version;gwid;statename;gwgroupid;group;group_type;geoepr_from;geoepr_to;group_km2;control_km2;control_share;country_has_footprints;buffer_km,,,0.1,2026-12-08 20:44
+derived/country_exposure_by_status.csv,table,332,8,,region;country;gwid;status;groups;group_years;exposed_group_years;pct_exposed,,,0.0,2026-12-08 20:11
+derived/footprint_composition.csv,table,4550,38,,zone_id;disasterno;gwno;country;iso3_gdis;year;disastertype;n_locations;footprint_km2;source;fp_id;iso_emdat;disaster_subtype;event_name;region;subregion;start_year;start_month;start_day;end_year;end_month;end_day;deaths;total_affected;damage_adj_k_usd;emdat_match;start_date;end_date;date_precision;coverage;n_groups;largest_group;largest_group_status;largest_share;n_excluded_groups;has_statewide;excluded_area_share;groups,,,1.4,2026-12-08 20:11
+derived/footprint_groups.csv,table,11170,44,,fp_id;overlap_km2;disasterno;gwno;country;iso3;year;disastertype;n_locations;footprint_km2;source;iso_emdat;disaster_subtype;event_name;region;subregion;start_year;start_month;start_day;end_year;end_month;end_day;deaths;total_affected;damage_adj_k_usd;emdat_match;start_date;end_date;date_precision;statename;group;groupid;gwgroupid;umbrella;group_type;share_of_footprint;status;inclusion;pop_share;reg_aut;statewide;affected_apportioned;parent_zone_id;zone_id,,,4.0,2026-12-08 20:11
+derived/gadm_footprint_composition.csv,table,1407,33,,zone_id;DisNo.;n_units_matched;disasterno;gwno;country;iso_emdat;year;disastertype;disaster_subtype;event_name;region;subregion;start_date;end_date;date_precision;deaths;total_affected;damage_adj_k_usd;n_units;gadm_level;footprint_km2;source;emdat_match;fp_id;n_groups;largest_group;largest_group_status;largest_share;n_excluded_groups;has_statewide;excluded_area_share;groups,,,0.4,2026-12-08 20:37
+derived/gadm_footprint_groups.csv,table,3404,40,,fp_id;overlap_km2;DisNo.;n_units_matched;disasterno;gwno;country;iso_emdat;year;disastertype;disaster_subtype;event_name;region;subregion;start_date;end_date;date_precision;deaths;total_affected;damage_adj_k_usd;n_units;gadm_level;footprint_km2;source;emdat_match;zone_id;statename;group;groupid;gwgroupid;umbrella;group_type;share_of_footprint;status;inclusion;pop_share;reg_aut;statewide;affected_apportioned;parent_zone_id,,,1.2,2026-12-08 20:37
+derived/gadm_records_coverage.csv,table,2007,54,,"DisNo.;Historic;Classification Key;Disaster Group;Disaster Subgroup;Disaster Type;Disaster Subtype;External IDs;Event Name;ISO;Country;Subregion;Region;Location;Origin;Associated Types;OFDA/BHA Response;Appeal;Declaration;AID Contribution ('000 US$);Magnitude;Magnitude Scale;Latitude;Longitude;River Basin;year;Start Month;Start Day;End Year;End Month;End Day;deaths;No. Injured;No. Affected;No. Homeless;affected;Reconstruction Costs ('000 US$);Reconstruction Costs, Adjusted ('000 US$);Insured Damage ('000 US$);Insured Damage, Adjusted ('000 US$);Total Damage ('000 US$);Total Damage, Adjusted ('000 US$);CPI;Entry Date;Last Update;disasterno;n_countries;hazard;period;n_units;has_gadm;gadm_level;gwno;has_footprint",,,0.8,2026-12-08 20:37
+derived/footprints_all_hazards.gpkg,vector,5100,8,,disasterno;gwno;country;year;disastertype;source;footprint_km2;geometry,,,191.2,2026-12-08 20:12
+derived/footprints_all_hazards_gadm.gpkg,vector,1475,8,,disasterno;gwno;country;year;disastertype;source;footprint_km2;geometry,,,74.2,2026-12-08 20:37
+derived/gadm_countries_simplified1km.parquet,table,263,3,,GID_0;COUNTRY;geometry,,,11.0,2026-12-08 21:03
+derived/gadm_units_2019_2023.parquet,table,6563,4,,gid;geometry;level;iso3_file,,,26.8,2026-12-08 20:35
+derived/gdis_2003plus_simplified250m.parquet,table,25776,16,,id;country;iso3;gwno;geo_id;geolocation;level;adm1;adm2;adm3;location;historical;hist_country;disastertype;disasterno;geometry,,,198.4,2026-12-08 20:08
+derived/sat_zones_control_v1.geojson,vector,587,17,,zone_id;zone_type;source;control_version;gwid;statename;gwgroupid;group;group_type;geoepr_from;geoepr_to;group_km2;control_km2;control_share;country_has_footprints;buffer_km;geometry,,,11.5,2026-12-08 20:44
+derived/sat_zones_footprint_groups.geojson,vector,11170,13,,zone_id;zone_type;source;parent_zone_id;disasterno;gwgroupid;group;status;inclusion;share_of_footprint;overlap_km2;start_date;geometry,,,255.9,2026-12-08 20:11
+derived/sat_zones_footprints.geojson,vector,4550,14,,zone_id;zone_type;source;disasterno;gwno;country;iso_emdat;disastertype;disaster_subtype;start_date;end_date;date_precision;footprint_km2;geometry,,,232.8,2026-12-08 20:11
+derived/sat_zones_gadm_footprints.geojson,vector,1407,14,,zone_id;zone_type;source;disasterno;gwno;country;iso_emdat;disastertype;disaster_subtype;start_date;end_date;date_precision;footprint_km2;geometry,,,99.6,2026-12-08 20:36
+derived/sat_zones_gadm_groups.geojson,vector,3404,13,,zone_id;zone_type;source;parent_zone_id;disasterno;gwgroupid;group;status;inclusion;share_of_footprint;overlap_km2;start_date;geometry,,,100.2,2026-12-08 20:37
+derived/grid_screen/country_cells.csv,table,184,2,,gwno;country_cells,,,0.0,2026-12-10 17:24
+derived/grid_screen/grid_screen_windows_glad3km.csv,table,5950,28,,event_zone_id;gwno;year;disastertype;footprint_km2;fp_cells;pm2_in_clean;pm2_in_excl;pm2_in_incl;pm2_in_crop_any;pm2_in_crop_excl;pm2_in_crop_incl;pm2_ctrl;pm2_ctrl_crop;pm2_ctrl_crop_any;pm2_ctrl_crop_excl;pm2_ctrl_crop_incl;m1p2_in_clean;m1p2_in_excl;m1p2_in_incl;m1p2_in_crop_any;m1p2_in_crop_excl;m1p2_in_crop_incl;m1p2_ctrl;m1p2_ctrl_crop;m1p2_ctrl_crop_any;m1p2_ctrl_crop_excl;m1p2_ctrl_crop_incl,,,0.6,2026-12-14 18:12
+derived/grid_screen/grid_screen_windows_share5km.csv,table,5950,28,,event_zone_id;gwno;year;disastertype;footprint_km2;fp_cells;pm2_in_clean;pm2_in_excl;pm2_in_incl;pm2_in_crop_any;pm2_in_crop_excl;pm2_in_crop_incl;pm2_ctrl;pm2_ctrl_crop;pm2_ctrl_crop_any;pm2_ctrl_crop_excl;pm2_ctrl_crop_incl;m1p2_in_clean;m1p2_in_excl;m1p2_in_incl;m1p2_in_crop_any;m1p2_in_crop_excl;m1p2_in_crop_incl;m1p2_ctrl;m1p2_ctrl_crop;m1p2_ctrl_crop_any;m1p2_ctrl_crop_excl;m1p2_ctrl_crop_incl,,,0.6,2026-12-14 18:01
+derived/satellite_grid/land_5km.tif,raster,2937,6948,1,,uint8,,0.6,2026-12-09 20:01
+derived/satellite_grid/stitched/grid_modis_terra_2014_comb_fix.tif,raster,2937,6948,161,see derived/satellite_grid/stitched/grid_modis_terra_2014_comb_fix.json,int16,-32768.0,543.8,2026-12-11 03:27
+derived/satellite_grid/stitched/grid_modis_terra_2014_comb_fix_inplan.tif,raster,2937,6948,1,,uint8,,0.2,2026-12-11 03:29
+derived/satellite_grid/stitched/grid_modis_terra_2015_comb_fix.tif,raster,2937,6948,161,see derived/satellite_grid/stitched/grid_modis_terra_2015_comb_fix.json,int16,-32768.0,546.2,2026-12-12 21:02
+derived/satellite_grid/stitched/grid_modis_terra_2015_comb_fix_inplan.tif,raster,2937,6948,1,,uint8,,0.2,2026-12-12 04:24
+derived/satellite_grid/stitched/grid_modis_terra_2016_comb_fix.tif,raster,2937,6948,161,see derived/satellite_grid/stitched/grid_modis_terra_2016_comb_fix.json,int16,-32768.0,542.8,2026-12-12 21:58
+derived/satellite_grid/stitched/grid_modis_terra_2016_comb_fix_inplan.tif,raster,2937,6948,1,,uint8,,0.2,2026-12-12 21:26
+derived/satellite_grid/stitched/grid_modis_terra_2017_comb_fix.tif,raster,2937,6948,161,see derived/satellite_grid/stitched/grid_modis_terra_2017_comb_fix.json,int16,-32768.0,544.5,2026-12-13 20:14
+derived/satellite_grid/stitched/grid_modis_terra_2017_comb_fix_inplan.tif,raster,2937,6948,1,,uint8,,0.2,2026-12-13 06:24
+derived/satellite_grid/stitched/grid_modis_terra_2018_comb_fix.tif,raster,2937,6948,161,see derived/satellite_grid/stitched/grid_modis_terra_2018_comb_fix.json,int16,-32768.0,554.2,2026-12-14 04:05
+derived/satellite_grid/stitched/grid_modis_terra_2018_comb_fix_inplan.tif,raster,2937,6948,1,,uint8,,0.2,2026-12-13 20:26
+derived/satellite_grid/raw/2014/*.tif,raster,,,,189 rectangle files; band lists in derived/satellite_grid/band_index/,,,776.4,2026-12-11 02:42
+derived/satellite_grid/raw/2015/*.tif,raster,,,,189 rectangle files; band lists in derived/satellite_grid/band_index/,,,781.4,2026-12-12 04:12
+derived/satellite_grid/raw/2016/*.tif,raster,,,,189 rectangle files; band lists in derived/satellite_grid/band_index/,,,776.0,2026-12-12 21:17
+derived/satellite_grid/raw/2017/*.tif,raster,,,,189 rectangle files; band lists in derived/satellite_grid/band_index/,,,777.7,2026-12-13 06:17
+derived/satellite_grid/raw/2018/*.tif,raster,,,,189 rectangle files; band lists in derived/satellite_grid/band_index/,,,786.3,2026-12-13 20:25

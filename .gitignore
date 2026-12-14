@@ -9,3 +9,7 @@ data/**
 !data/**/
 !data/**/*.doc
 !data/**/*.docx
+
+# Data documentation required by CLAUDE.md rule 6 (tracked)
+!data/README.md
+!data/manifest.csv

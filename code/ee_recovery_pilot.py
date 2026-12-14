@@ -99,6 +99,7 @@ from collections import Counter
 from datetime import date, datetime, timezone
 from pathlib import Path
 from grid_pieces import check_window  # local input-size check before any MODIS export (no ee import)
+from rules import RULES
 
 ROOT = Path(__file__).resolve().parent.parent
 DERIVED = ROOT / "data/derived"
@@ -138,7 +139,13 @@ CROPLAND = {
 
 
 def cropland_map_year(year):
-    """Most recent GLAD cropland map year strictly before `year` (earliest map if none is earlier)."""
+    """Most recent GLAD cropland map year strictly before `year` (earliest map if none is earlier).
+
+    The rule is set in config/sample_rules.yaml (cropland_map_for_event); this is the only one implemented.
+    """
+    rule = RULES["cropland_map_for_event"]
+    if rule != "latest_before_event_year":
+        raise ValueError(f"cropland_map_for_event = {rule!r} is not implemented")
     years = sorted(CROPLAND["assets"])
     earlier = [y for y in years if y < year]
     return earlier[-1] if earlier else years[0]

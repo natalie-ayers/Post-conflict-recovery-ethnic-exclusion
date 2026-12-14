@@ -1,10 +1,10 @@
 """Sample-count tables from grid_event_screen.py, for one or two cropland sources side by side.
 
-    python code/grid_screen_tables.py [share5km [glad3km]] [--cap 0.75]
+    python code/grid_screen_tables.py [share5km [glad3km]]
 
 Counts are events (countries). Inside: >= M_IN clean cells (100 km2) per status. Controls: >= 10 or 40 same-country
-cropland cells (250 / 1,000 km2) per status. --cap drops events whose footprint covers more than that share of the
-country's land cells (the design's provisional cap is 75%).
+cropland cells (250 / 1,000 km2) per status. The cap drops events whose footprint covers more than that share of the
+country's land cells (the design's provisional cap is 75%). All thresholds come from config/sample_rules.yaml.
 """
 import argparse
 from pathlib import Path
@@ -12,9 +12,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from rules import PIPELINE, RULES
+
 ROOT = Path(__file__).resolve().parent.parent
 DIR = ROOT / "data/derived/grid_screen"
-M_IN = 4
+M_IN = RULES["screen_min_inside_cells"]
+CTRL_MIN = RULES["screen_min_control_cells"]
+CAPS = RULES["footprint_cap_share"]
+REPORT_Y0, REPORT_Y1 = RULES["screen_report_event_years"]
 WN = {"pm2": "±2 years", "m1p2": "1 before / 2 after"}
 
 
@@ -26,7 +31,7 @@ def country_cells():
     import rasterio.features
     from rasterio.transform import from_origin
     import make_control_zones as mc
-    x0, y0, c = -17367530.45, 7342230.14, 5000
+    x0, y0, c = PIPELINE["grid"]["x0"], PIPELINE["grid"]["y0"], PIPELINE["grid"]["cell_km"] * 1000
     nx, ny = int(2 * -x0 // c) + 1, int(2 * y0 // c) + 1
     countries = gpd.read_parquet(ROOT / "data/derived/gadm_countries_simplified1km.parquet")
     iso_gw = {**mc.eg.iso_to_gw(), **mc.EXTRA_ISO_TO_GW}
@@ -52,20 +57,20 @@ def table(d, w):
     rows["inside cropland, >= one status"] = n(one)
     rows["inside cropland, both statuses"] = n(both)
     for base_name, base in (("one", one), ("both", both)):
-        for N in (10, 40):
+        for N in CTRL_MIN:
             a = base[base[f"{w}_ctrl_crop_any"] >= N]
             b = base[(base[f"{w}_ctrl_crop_excl"] >= N) & (base[f"{w}_ctrl_crop_incl"] >= N)]
             rows[f"inside {base_name} + ctrl any status >= {N}"] = n(a)
             rows[f"inside {base_name} + ctrl both statuses >= {N}"] = n(b)
-            if N == 10:
-                rows[f"inside {base_name} + ctrl both >= 10, 2011-18 events"] = f"{int(b['year'].between(2011, 2018).sum()):,}"
+            if N == CTRL_MIN[0]:
+                rows[f"inside {base_name} + ctrl both >= {N}, {REPORT_Y0}-{REPORT_Y1 % 100:02d} events"] = \
+                    f"{int(b['year'].between(REPORT_Y0, REPORT_Y1).sum()):,}"
     return rows
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("sources", nargs="*", default=["share5km", "glad3km"])
-    ap.add_argument("--cap", type=float, nargs="*", default=[0.75])
     a = ap.parse_args()
     data = {}
     cc = country_cells()
@@ -73,7 +78,7 @@ def main():
         d = pd.read_csv(DIR / f"grid_screen_windows_{s}.csv").merge(cc, on="gwno", how="left")
         d["cov"] = d["fp_cells"] / d["country_cells"]
         data[s] = d
-    for cap in [None] + a.cap:
+    for cap in [None] + CAPS:
         for w, wname in WN.items():
             cols = {}
             for s, d in data.items():

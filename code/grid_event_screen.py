@@ -4,7 +4,8 @@
 
 Windows: pm2 = 2 years before to 2 after; m1p2 = 1 before to 2 after. Only time-bounded shocks count as
 contamination, for both inside cleaning and control exclusion. Cropland cell = cropland share >= CROP_SHARE% (map from
-before the event year). Status = EPR inclusion of GeoEPR groups in the event year, own country only.
+before the event year). All sample rules (windows, ring distances, cropland cutoff, shock types, status groups) come
+from config/sample_rules.yaml; the grid and simplification settings from config/pipeline.yaml. Status = EPR inclusion of GeoEPR groups in the event year, own country only.
 Cropland source: share5km (default) = data/cropland/GLAD-modis250/grid5km/cropshare_5km_<y>.tif, the 30 m GLAD maps
 aggregated exactly onto this grid (the same layer the satellite analysis uses); glad3km = GLAD's own 3 km product
 area-averaged onto the grid (the source of the first screens, Dec 2026).
@@ -32,12 +33,17 @@ sys.path.insert(0, str(ROOT / "code"))
 import make_control_zones as mc  # noqa: E402
 import zone_overlay as zo  # noqa: E402
 from ee_recovery_pilot import cropland_map_year  # noqa: E402
+from rules import PIPELINE, RULES  # noqa: E402
 
-CELL_KM = 5
-GAP, MULT, MIN_OUT, MAX_OUT = 25, 2.0, 50, 250
-WINDOWS = {"pm2": (2, 2), "m1p2": (1, 2)}
-CROP_SHARE = 25
-X0, Y0 = -17367530.45, 7342230.14
+GRID = PIPELINE["grid"]
+CELL_KM, X0, Y0 = GRID["cell_km"], GRID["x0"], GRID["y0"]
+assert GRID["crs"] == zo.EQUAL_AREA_CRS
+RING = RULES["control_ring"]
+GAP, MULT, MIN_OUT, MAX_OUT = RING["gap_km"], RING["area_mult"], RING["min_outer_km"], RING["max_outer_km"]
+WINDOWS = {w: (v["before"], v["after"]) for w, v in RULES["windows"].items()}
+CROP_SHARE = RULES["cropland_cell_min_pct"]
+FP_SIMPLIFY_M = PIPELINE["event_screen"]["footprint_simplify_m"]
+EPR_SIMPLIFY_M = PIPELINE["event_screen"]["epr_simplify_m"]
 NX, NY = int(2 * -X0 // (CELL_KM * 1000)) + 1, int(2 * Y0 // (CELL_KM * 1000)) + 1
 T = from_origin(X0, Y0, CELL_KM * 1000, CELL_KM * 1000)
 INV = ~T
@@ -76,7 +82,7 @@ for y in (2003, 2007, 2011, 2015, 2019):
 log(f"cropland cells >= {CROP_SHARE}% from {args.crop_source}")
 
 fps = mc.load_footprints(mc.FOOTPRINT_FILES)
-fps["g"] = shapely.make_valid(shapely.simplify(fps.geometry.values, 2000, preserve_topology=True))
+fps["g"] = shapely.make_valid(shapely.simplify(fps.geometry.values, FP_SIMPLIFY_M, preserve_topology=True))
 fps["zone_id"] = fps["disasterno"] + "_" + fps["gwno"].astype(str)
 is_shock = fps["disastertype"].isin(mc.SHOCKS).to_numpy()
 fyear = fps["year"].to_numpy()
@@ -96,7 +102,7 @@ shock_tree = shapely.STRtree(fps["g"].values[shock_idx])
 log("rasters built")
 
 epr = zo.load_geoepr(2003)
-epr["g"] = shapely.simplify(epr.geometry.values, 2000)
+epr["g"] = shapely.simplify(epr.geometry.values, EPR_SIMPLIFY_M)
 e_tree = shapely.STRtree(epr["g"].values)
 core = zo.epr_core_years(range(2003, 2024))
 inclusion = {(r.gwgroupid, r.year): r.inclusion for r in core.itertuples()}
