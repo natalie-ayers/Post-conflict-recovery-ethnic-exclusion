@@ -21,7 +21,7 @@ The account had a noncommercial **Contributor quota of 1,000 EECU-hours a month*
 | Version | EECU-h per global year |
 |---|---|
 | First estimate, from a small test box scaled by land area | 58 (badly wrong) |
-| What the naive global export actually cost | ~625 projected; it failed at 385 with no output |
+| What the naive global export actually cost | ~625 projected; it failed at 385 with no output (apparently not charged to the quota; see Part 3) |
 | Final: fewer computed quantities + only grid tiles with cropland, as separate rectangle tasks | **117** measured (all 189 tasks: 117.2 actual vs 119.1 estimated) |
 
 ---
@@ -107,6 +107,8 @@ Note how often **wall time and EECU moved in opposite directions**. EE paralleli
 2. **Don't project from task progress.** EE's progress percentage isn't linear in cost. Mid-run projections of 1.3× the estimate ended at 0.72×.
 3. **Small samples of the final job can still mislead.** Our 14-rectangle test came in at 0.76× the model estimate, and the full set came in at **0.98×**. The test rectangles weren't a representative mix. Budget with the model, not the sample ratio.
 4. **Quota maths:** EE ran **2 tasks at a time** on our account, so our 189 tasks took about 17.5 hours of wall time for 117 EECU-h. A long queue that looks stalled usually isn't; refresh the task list.
+5. **Failed tasks apparently don't count against the quota.** We tracked monthly usage by summing `batch_eecu_usage_seconds` over every task in the EE task list. By mid-month that came to 935.5 EECU-h, which would have left only ~64 for the rest of the month. But the Cloud Console quota page (*Noncommercial EECU-seconds per month*: limit 3,600,000 EECU-seconds, which is 1,000 EECU-h) showed 1,965,116 EECU-seconds used, or 545.9 EECU-h. That matches the sum over **succeeded tasks only** (545.2 EECU-h). The 389.9 EECU-h reported for our failed tasks, nearly all of it the failed 385 EECU-h global run, was never charged. The EE docs don't say this directly; it's what our numbers show. Either way, **read usage from the quota page, not from the task list.** If we'd trusted our own sum, we'd have waited two weeks for a reset with almost half the month's quota unused.
+6. **Know what happens at the limit.** The quota applies per Cloud project, resets at midnight Pacific Time on the 1st of each calendar month, and unused hours don't roll over. It isn't a hard cut-off. Over the limit, the project drops into *restricted mode*: one batch task at a time and fewer workers. Tasks that enter restricted mode stay there until they finish, even after the monthly reset. For a job of a few hundred tasks, that turns hours into days. So don't start a batch that could cross the limit, especially near the end of the month.
 
 ---
 
@@ -133,5 +135,6 @@ These don't save EECU directly, but each one would have forced a full re-run if 
 6. **Never `.reproject()` large inputs.** Let operand order set the grid.
 7. **Before the big run, test interactively in several latitude and longitude bands:** alignment against native pixels, no-data coding, edge cells. Then run a few production tasks and QA them before launching the rest.
 8. **Budget from the model,** and track actual against estimated cost per task as the run goes.
+9. **Check remaining quota on the Cloud Console quota page before each big launch,** not by adding up the task list, and leave enough margin that no run crosses the limit.
 
 With all of this, one global year of the full product (7 bands × 23 dates over every cropland tile on Earth) costs ~117 EECU-h. That's about 12% of a monthly Contributor quota, against ~60% for the naive version, which also didn't finish.
