@@ -31,7 +31,7 @@ def main():
     ids = sorted({re.search(r"_(r\d{3})", f.name).group(1) for f in q.raw_dir(f"{a.task}_r").glob(f"{a.task}_r[0-9][0-9][0-9]*.tif")})
     tot = defaultdict(float)
     flags = []
-    seam_ratio, seam_n = [], 0
+    seam_ratio, seam_n, seam_high = [], 0, []
     lat_clear = defaultdict(list)
     rects = {}
     for i in ids:
@@ -106,6 +106,9 @@ def main():
             if m.sum() >= 50:
                 seam_ratio.append(np.median(edge[m]) / np.median(inner[m]))
                 seam_n += 1
+                if seam_ratio[-1] > 1.5:
+                    side = "right" if cb[0] == ca[1] + 1 else "below"
+                    seam_high.append(f"{i} | {j} ({side}): {seam_ratio[-1]:.3f}, n={int(m.sum())}")
     print(f"J consistency over {len(ids)} rectangles:")
     print(f"  evi present but good_pct 0/missing: {int(tot['evi_without_good']):,}; good_pct > 0 but evi missing: "
           f"{int(tot['good_without_evi']):,} (of {int(tot['evi_values']):,} evi values)")
@@ -121,6 +124,8 @@ def main():
         s = np.array(seam_ratio)
         print(f"M seams: {seam_n} shared edges with >= 50 cells; edge/inside jump ratio median {np.median(s):.2f}, "
               f"p10 {np.percentile(s, 10):.2f}, p90 {np.percentile(s, 90):.2f}, max {s.max():.2f}, >1.5: {(s > 1.5).sum()}")
+        for h in seam_high:  # follow up with qa_flag_followup.py seam --pair <upper>,<lower>
+            print(f"  edge > 1.5: {h}")
     print("N clear dates per land cell (of 23) by latitude band:")
     for lat in sorted(lat_clear, reverse=True):
         v = np.concatenate(lat_clear[lat])
