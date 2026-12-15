@@ -1,6 +1,6 @@
 # Quality assurance: global 5 km MODIS grid, Terra 2014
 
-**Status:** complete for Terra 2014 (2026-12-11), Terra 2015 (2026-12-12; Section 5.5), Terra 2016 (2026-12-12; Section 5.6), Terra 2017 (2026-12-13; Section 5.7) and Terra 2018 (2026-12-13; Section 5.8). Covers the code checks run before the global export and the QA of all 189 export rectangles (173 planned + 16 patch rectangles) and of the stitched file.
+**Status:** complete for Terra 2014 (2026-12-11), Terra 2015 (2026-12-12; Section 5.5), Terra 2016 (2026-12-12; Section 5.6), Terra 2017 (2026-12-13; Section 5.7), Terra 2018 (2026-12-13; Section 5.8) and Terra 2019 (2026-12-15; Section 5.9). Covers the code checks run before the global export and the QA of all 189 export rectangles (173 planned + 16 patch rectangles) and of the stitched file.
 
 **Product checked:** `grid_modis_terra_2014_comb_fix`. MOD13Q1 (Terra, collection 6.1) for 2014 is averaged in Google Earth Engine (EE) onto a fixed 5 km equal-area grid (EPSG:6933, 6,948 × 2,937 cells). It is exported as 173 rectangles that together cover every 64 × 64-cell piece of the grid with at least 1% cropland in any GLAD map year. Each rectangle is a GeoTIFF with 23 dates × 7 bands = 161 bands:
 
@@ -260,6 +260,23 @@ Same plan (189 rectangles), code and quantities as 2014–2017. 2018 is the firs
 | N Clear sky | Close to 2017 in every latitude band (e.g. 6.8 at 70–80°N, 16.4 at 50–60°N, 22.3 at 10–20°N, 20.2 at 50–60°S; 2017: 6.5, 17.0, 22.4, 20.4). The 70–80°N band (2,434 cells, almost no cropland) has 12.2% of cells with no clear date (2017: 8.3%). |
 
 **Stitch.** All 189 rectangles pass the pre-checks. Read-back: 0 of 8,929,060 values differ; 300 of 300 outside-plan cells are no data; 5,720,660 cells in plan (same plan mask as 2014–2017). Output: `stitched/grid_modis_terra_2018_comb_fix.tif`, 0.58 GB, 161 bands. The machine slept while the GeoTIFF was being written; writing resumed on wake (about 34 minutes of run time in total). `verify_stitched_tif.py`: every value of all 189 source rectangles (921,026,260 values) equals the GeoTIFF, the rectangle footprints equal the plan mask, and all 336 blocks × 161 bands read without error with every outside-plan value no data.
+
+### 5.9 Terra 2019 (2026-12-15)
+
+Same plan (189 rectangles), code and quantities as 2014–2018, and the same cropland epochs as 2018 (**c2015 and c2019**; 161 bands). EE cost: 118.2 EECU-h actual vs 119.1 estimated (0.99x); no task failed; wall time 12.8 h. Checks A–N were run on all 189 rectangles.
+
+| Check | 2019 result |
+|---|---|
+| A, B, C, D, G, L | All pass. No rectangle has a flagged exact zero. |
+| E Cropland | All 189 pass for both c2015 and c2019: no shift against the local 5 km cropland shares, no weight where crop_max = 0 beyond rounding. |
+| F Tiling | Three flags, all **known false positives**: r073 (2.15), r097 (2.70) and r134 (1.80) flag as in every year. r062, which flagged in 2014–2018, is just under the threshold (1.48). r091 and r135 (flagged in 2018) no longer flag. No new flag, so no follow-up was needed. |
+| I Overlap | Not applicable (the independent Kenya export exists only for 2014). |
+| J | 372,010 EVI values with good_pct stored as 0 (2018: 374,760); 2.25M evi_cropw with cropw_sum stored as 0 (2.24M); 14,026 cell-dates exceed good_pct × 466 (14,528); 142,319 exceed cell cropland share (141,202). Never missing in the other direction. |
+| K | 1,310,692 pure cropland cell-dates: mean difference 0.0012; none over 0.05. |
+| M Seams | 139 edges: median 0.98 (p10–p90 0.82–1.13), maximum 1.48; **no edge over 1.5** (2018: r101 / r109 at 1.52). |
+| N Clear sky | Close to 2018 in every latitude band (e.g. 7.9 at 70–80°N, 17.1 at 50–60°N, 22.4 at 10–20°N, 20.1 at 50–60°S; 2018: 6.8, 16.4, 22.3, 20.2). The 70–80°N band (2,434 cells, almost no cropland) has 6.4% of cells with no clear date (2018: 12.2%). |
+
+**Stitch.** All 189 rectangles pass the pre-checks. Read-back: 0 of 8,929,060 values differ; 300 of 300 outside-plan cells are no data; 5,720,660 cells in plan (same plan mask as 2014–2018). Output: `stitched/grid_modis_terra_2019_comb_fix.tif`, 0.58 GB, 161 bands. `verify_stitched_tif.py`: every value of all 189 source rectangles (921,026,260 values) equals the GeoTIFF, the rectangle footprints equal the plan mask, and all 336 blocks × 161 bands read without error with every outside-plan value no data.
 
 ---
 

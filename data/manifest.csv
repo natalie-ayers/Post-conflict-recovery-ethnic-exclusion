@@ -51,8 +51,11 @@ derived/satellite_grid/stitched/grid_modis_terra_2017_comb_fix.tif,raster,2937,6
 derived/satellite_grid/stitched/grid_modis_terra_2017_comb_fix_inplan.tif,raster,2937,6948,1,,uint8,,0.2,2026-12-13 06:24
 derived/satellite_grid/stitched/grid_modis_terra_2018_comb_fix.tif,raster,2937,6948,161,see derived/satellite_grid/stitched/grid_modis_terra_2018_comb_fix.json,int16,-32768.0,554.2,2026-12-14 04:05
 derived/satellite_grid/stitched/grid_modis_terra_2018_comb_fix_inplan.tif,raster,2937,6948,1,,uint8,,0.2,2026-12-13 20:26
+derived/satellite_grid/stitched/grid_modis_terra_2019_comb_fix.tif,raster,2937,6948,161,see derived/satellite_grid/stitched/grid_modis_terra_2019_comb_fix.json,int16,-32768.0,557.4,2026-12-15 05:50
+derived/satellite_grid/stitched/grid_modis_terra_2019_comb_fix_inplan.tif,raster,2937,6948,1,,uint8,,0.2,2026-12-15 05:16
 derived/satellite_grid/raw/2014/*.tif,raster,,,,189 rectangle files; band lists in derived/satellite_grid/band_index/,,,776.4,2026-12-11 02:42
 derived/satellite_grid/raw/2015/*.tif,raster,,,,189 rectangle files; band lists in derived/satellite_grid/band_index/,,,781.4,2026-12-12 04:12
 derived/satellite_grid/raw/2016/*.tif,raster,,,,189 rectangle files; band lists in derived/satellite_grid/band_index/,,,776.0,2026-12-12 21:17
 derived/satellite_grid/raw/2017/*.tif,raster,,,,189 rectangle files; band lists in derived/satellite_grid/band_index/,,,777.7,2026-12-13 06:17
 derived/satellite_grid/raw/2018/*.tif,raster,,,,189 rectangle files; band lists in derived/satellite_grid/band_index/,,,786.3,2026-12-13 20:25
+derived/satellite_grid/raw/2019/*.tif,raster,,,,189 rectangle files; band lists in derived/satellite_grid/band_index/,,,791.7,2026-12-15 05:09
