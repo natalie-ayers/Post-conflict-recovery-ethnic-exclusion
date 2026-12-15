@@ -20,6 +20,7 @@ import pyproj
 
 sys.path.insert(0, str(Path(__file__).parent))
 import qa_rect_exports as q  # noqa: E402
+from stage_log import Tee, append_log, files_version  # noqa: E402
 
 TO_LL = pyproj.Transformer.from_crs(6933, 4326, always_xy=True)
 
@@ -28,6 +29,29 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("task")
     a = ap.parse_args()
+    with Tee() as t:
+        ids = run(a)
+    # full report + stage log (CLAUDE.md rule 5)
+    q.QA_DIR.mkdir(parents=True, exist_ok=True)
+    report = q.QA_DIR / f"{a.task}_qa_extra.txt"
+    report.write_text(t.text, encoding="utf-8")
+    lines = t.text.splitlines()
+    head = [ln.strip() for ln in lines if ln[:2] in ("J ", "K ", "L ", "M ")]
+    j = [ln.strip() for ln in lines if ln.startswith("  ") and ("present" in ln or "cropw_sum >" in ln)]
+    warn = [ln.strip() for ln in lines if "edge > 1.5" in ln]
+    if any(ln.startswith("L stuck dates:") and not ln.startswith("L stuck dates: 0 ") for ln in lines):
+        warn.append("L: stuck dates found (see report)")
+    files = sorted(q.raw_dir(f"{a.task}_r").glob(f"{a.task}_r[0-9][0-9][0-9]*.tif"))
+    append_log(q.QA_DIR, "QA cross-band and large-area (J-N)", a.task,
+               counts=[f"rectangles: {len(ids)}"] + head + j +
+                      [f"N clear sky by latitude band and full output: {report.relative_to(q.ROOT).as_posix()}"],
+               warnings=warn,
+               inputs=[files_version("rectangle exports", files),
+                       files_version("cropland shares", sorted((q.CROP / "grid5km").glob("cropshare_5km_*.tif")))],
+               status="FLAGS" if warn else "OK")
+
+
+def run(a):
     ids = sorted({re.search(r"_(r\d{3})", f.name).group(1) for f in q.raw_dir(f"{a.task}_r").glob(f"{a.task}_r[0-9][0-9][0-9]*.tif")})
     tot = defaultdict(float)
     flags = []
@@ -131,6 +155,7 @@ def main():
         v = np.concatenate(lat_clear[lat])
         print(f"  {lat:+3d} to {lat + 10:+3d}: mean {v.mean():5.1f}, cells with 0 clear dates {np.mean(v == 0):.2%}, "
               f"< 6 clear dates {np.mean(v < 6):.2%} (n={v.size:,})")
+    return ids
 
 
 if __name__ == "__main__":

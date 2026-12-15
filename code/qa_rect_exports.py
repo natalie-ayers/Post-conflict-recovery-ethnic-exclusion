@@ -25,9 +25,12 @@ from pathlib import Path
 import numpy as np
 import rasterio
 
+from stage_log import append_log, files_version
+
 ROOT = Path(__file__).resolve().parent.parent
 GRID_DIR = ROOT / "data/derived/satellite_grid"
 RAW = GRID_DIR / "raw"
+QA_DIR = GRID_DIR / "qa"  # full reports <task>_qa_rect.txt and the stage log.md
 
 
 def raw_dir(task):
@@ -318,12 +321,30 @@ def main():
     seams(rects, out)
     out.append(f"\nI overlap with an independent export ({a.kenya})")
     ov = overlap(rects, a.kenya, out)
+    summary = ["SUMMARY"] + [f"  {i}: {'OK' if not f else '; '.join(f)}" for i, f in flags.items()]
+    summary += [f"  overlap: {f}" for f in ov]
     print("\n".join(out))
-    print("\nSUMMARY")
-    for i, f in flags.items():
-        print(f"  {i}: {'OK' if not f else '; '.join(f)}")
-    for f in ov:
-        print(f"  overlap: {f}")
+    print("\n" + "\n".join(summary))
+    # full report + stage log (CLAUDE.md rule 5); a --rects run is a partial check and is named as such
+    subject = a.task + (f" (rects {a.rects})" if a.rects else "")
+    QA_DIR.mkdir(parents=True, exist_ok=True)
+    report = QA_DIR / (f"{a.task}_qa_rect.txt" if not a.rects else f"{a.task}_qa_rect_subset.txt")
+    report.write_text("\n".join(out) + "\n\n" + "\n".join(summary) + "\n", encoding="utf-8")
+    warn = [f"{i}: {'; '.join(f)}" for i, f in flags.items() if f] + [f"overlap: {f}" for f in ov]
+    files = sorted(raw_dir(f"{a.task}_r").glob(f"{a.task}_r[0-9][0-9][0-9]*.tif"))
+    files = [f for f in files if re.search(r"_(r\d{3})", f.name).group(1) in ids]
+    idx = [GRID_DIR / "band_index" / f"{a.task}_{i}.json" for i in ids]
+    append_log(QA_DIR, "QA per rectangle (A-I)", subject,
+               counts=[f"rectangles checked: {len(ids)}; pass: {sum(not f for f in flags.values())}; "
+                       f"flagged: {sum(bool(f) for f in flags.values())}",
+                       f"overlap check (I) flags: {len(ov)}",
+                       f"full report: {report.relative_to(ROOT).as_posix()}"],
+               warnings=warn,
+               inputs=[files_version("rectangle exports", files), files_version("band index", idx),
+                       files_version("land mask", [GRID_DIR / "land_5km.tif"]),
+                       files_version("crop_max", [CROP / "crop_max_5km.tif"]),
+                       files_version("cropland shares", sorted((CROP / "grid5km").glob("cropshare_5km_*.tif")))],
+               status="FLAGS" if warn else "OK")
 
 
 if __name__ == "__main__":
