@@ -1,6 +1,6 @@
 # Quality assurance: global 5 km MODIS grid, Terra 2014
 
-**Status:** complete for Terra 2014 (2026-12-11), Terra 2015 (2026-12-12; Section 5.5), Terra 2016 (2026-12-12; Section 5.6), Terra 2017 (2026-12-13; Section 5.7), Terra 2018 (2026-12-13; Section 5.8) and Terra 2019 (2026-12-15; Section 5.9). Covers the code checks run before the global export and the QA of all 189 export rectangles (173 planned + 16 patch rectangles) and of the stitched file.
+**Status:** complete for Terra 2014 (2026-12-11), Terra 2015 (2026-12-12; Section 5.5), Terra 2016 (2026-12-12; Section 5.6), Terra 2017 (2026-12-13; Section 5.7), Terra 2018 (2026-12-13; Section 5.8), Terra 2019 (2026-12-15; Section 5.9) and Terra 2020 (2026-12-16; Section 5.10). Covers the code checks run before the global export and the QA of all 189 export rectangles (173 planned + 16 patch rectangles) and of the stitched file.
 
 **Product checked:** `grid_modis_terra_2014_comb_fix`. MOD13Q1 (Terra, collection 6.1) for 2014 is averaged in Google Earth Engine (EE) onto a fixed 5 km equal-area grid (EPSG:6933, 6,948 × 2,937 cells). It is exported as 173 rectangles that together cover every 64 × 64-cell piece of the grid with at least 1% cropland in any GLAD map year. Each rectangle is a GeoTIFF with 23 dates × 7 bands = 161 bands:
 
@@ -277,6 +277,33 @@ Same plan (189 rectangles), code and quantities as 2014–2018, and the same cro
 | N Clear sky | Close to 2018 in every latitude band (e.g. 7.9 at 70–80°N, 17.1 at 50–60°N, 22.4 at 10–20°N, 20.1 at 50–60°S; 2018: 6.8, 16.4, 22.3, 20.2). The 70–80°N band (2,434 cells, almost no cropland) has 6.4% of cells with no clear date (2018: 12.2%). |
 
 **Stitch.** All 189 rectangles pass the pre-checks. Read-back: 0 of 8,929,060 values differ; 300 of 300 outside-plan cells are no data; 5,720,660 cells in plan (same plan mask as 2014–2018). Output: `stitched/grid_modis_terra_2019_comb_fix.tif`, 0.58 GB, 161 bands. `verify_stitched_tif.py`: every value of all 189 source rectangles (921,026,260 values) equals the GeoTIFF, the rectangle footprints equal the plan mask, and all 336 blocks × 161 bands read without error with every outside-plan value no data.
+
+### 5.10 Terra 2020 (2026-12-16)
+
+Same plan (189 rectangles), code and quantities as 2014–2019, and the same cropland epochs as 2018–2019 (**c2015 and c2019**; 161 bands). EE cost: 108.1 EECU-h actual vs 119.1 estimated (0.91x); no task failed; wall time 19.3 h. Checks A–N were run on all 189 rectangles.
+
+| Check | 2020 result |
+|---|---|
+| A, B, C, D, G, L | All pass. No rectangle has a flagged exact zero. |
+| E Cropland | All 189 pass for both c2015 and c2019: no shift against the local 5 km cropland shares, no weight where crop_max = 0 beyond rounding. |
+| F Tiling | Four flags, all **known false positives**: r062 (1.69), r073 (2.28), r097 (2.42) and r134 (1.73) flag as in every year (r062 was just under the threshold in 2019). No new flag, so no follow-up was needed. |
+| I Overlap | Not applicable (the independent Kenya export exists only for 2014). |
+| J | 362,336 EVI values with good_pct stored as 0 (2019: 372,010); 2.27M evi_cropw with cropw_sum stored as 0 (2.25M); 14,670 cell-dates exceed good_pct × 466 (14,026); 144,228 exceed cell cropland share (142,319). Never missing in the other direction. |
+| K | 1,327,245 pure cropland cell-dates: mean difference 0.0012; none over 0.05. |
+| M Seams | 139 edges: median 0.99 (p10–p90 0.81–1.17), maximum 1.72; **five edges over 1.5** (2014–2019: at most one per year). All five are **false positives**. `qa_flag_followup.py seam` was run for 2014–2020 on each, and in 2020 none of the edge row pairs ranks near the top of its shared column strip, and the per-date edge / neighbouring-row ratio stays near 1 (table below). Three pairs have not flagged before: **r006 / r010** (Yakutia, eastern Siberia, about 60°N, 125–128°E), **r063 / r071** (southern Oman and eastern Yemen, about 17.5°N, 52–55°E) and **r096 / r101** (Ecuador, on the equator, 80.5–77°W). r008 / r012 (Scotland; 2016 via H) and r101 / r109 (2018) flagged in earlier years. As in 2016 and 2018, the "inside" reference row is often unusually smooth (e.g. r006 / r010: 0.0114 against 0.014–0.020 for nearby rows), which raises the ratio without a jump at the edge. r096 / r101 is the highest (81st percentile, per-date 1.27), but 2014–2019 range from the 1st to the 47th percentile with per-date ratios 0.96–1.22, so this is year-specific variation, not a seam. |
+| N Clear sky | Close to 2019 in most latitude bands (e.g. 7.4 at 70–80°N, 17.2 at 50–60°N, 22.4 at 10–20°N, 18.7 at 50–60°S; 2019: 7.9, 17.1, 22.4, 20.1). The 70–80°N band (2,434 cells, almost no cropland) has 6.8% of cells with no clear date (2019: 6.4%). |
+
+M follow-up, 2020 (`qa_flag_followup.py seam --years 2014,...,2020`):
+
+| Edge (upper / lower) | Cells | Edge ratio (M) | Percentile of edge row pair, 2020 (2014–2019) | Per-date ratio, median 2020 |
+|---|---|---|---|---|
+| r006 / r010 | 64 | 1.71 | 43 (3–29) | 0.86 |
+| r008 / r012 | 65 | 1.72 | 71 (59–81) | 1.17 |
+| r063 / r071 | 60 | 1.61 | 59 (40–55) | 1.14 |
+| r096 / r101 | 63 | 1.59 | 81 (1–47) | 1.27 |
+| r101 / r109 | 75 | 1.51 | 51 (2–51) | 1.14 |
+
+**Stitch.** All 189 rectangles pass the pre-checks. Read-back: 0 of 8,929,060 values differ; 300 of 300 outside-plan cells are no data; 5,720,660 cells in plan (same plan mask as 2014–2019). Output: `stitched/grid_modis_terra_2020_comb_fix.tif`, 0.59 GB, 161 bands. `verify_stitched_tif.py`: every value of all 189 source rectangles (921,026,260 values) equals the GeoTIFF, the rectangle footprints equal the plan mask, and all 336 blocks × 161 bands read without error with every outside-plan value no data.
 
 ---
 
