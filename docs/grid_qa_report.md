@@ -1,6 +1,6 @@
 # Quality assurance: global 5 km MODIS grid, Terra 2014
 
-**Status:** complete for Terra 2014 (2026-12-11), Terra 2015 (2026-12-12; Section 5.5), Terra 2016 (2026-12-12; Section 5.6), Terra 2017 (2026-12-13; Section 5.7), Terra 2018 (2026-12-13; Section 5.8), Terra 2019 (2026-12-15; Section 5.9), Terra 2020 (2026-12-16; Section 5.10) and Terra 2021 (2026-12-16; Section 5.11). Covers the code checks run before the global export and the QA of all 189 export rectangles (173 planned + 16 patch rectangles) and of the stitched file.
+**Status:** complete for Terra 2014 (2026-12-11), Terra 2015 (2026-12-12; Section 5.5), Terra 2016 (2026-12-12; Section 5.6), Terra 2017 (2026-12-13; Section 5.7), Terra 2018 (2026-12-13; Section 5.8), Terra 2019 (2026-12-15; Section 5.9), Terra 2020 (2026-12-16; Section 5.10), Terra 2021 (2026-12-16; Section 5.11) and Terra 2022 (2026-12-17; Section 5.12; 115 bands, c2019 only). Covers the code checks run before the global export and the QA of all 189 export rectangles (173 planned + 16 patch rectangles) and of the stitched file.
 
 **Product checked:** `grid_modis_terra_2014_comb_fix`. MOD13Q1 (Terra, collection 6.1) for 2014 is averaged in Google Earth Engine (EE) onto a fixed 5 km equal-area grid (EPSG:6933, 6,948 × 2,937 cells). It is exported as 173 rectangles that together cover every 64 × 64-cell piece of the grid with at least 1% cropland in any GLAD map year. Each rectangle is a GeoTIFF with 23 dates × 7 bands = 161 bands:
 
@@ -328,6 +328,36 @@ M follow-up, 2021 (`qa_flag_followup.py seam --years 2014,...,2021`):
 
 **Stitch.** All 189 rectangles pass the pre-checks. Read-back: 0 of 8,929,060 values differ; 0 of 300 outside-plan cells are not no data; 5,720,660 cells in plan (same plan mask as 2014–2020). Output: `stitched/grid_modis_terra_2021_comb_fix.tif`, 0.58 GB, 161 bands. `verify_stitched_tif.py`: every value of all 189 source rectangles (921,026,260 values) equals the GeoTIFF, the rectangle footprints equal the plan mask, and all 336 blocks × 161 bands read without error with every outside-plan value no data.
 
+### 5.12 Terra 2022 (2026-12-17)
+
+Same plan (189 rectangles), code and quantities as 2014–2021, but with **one cropland epoch, c2019**. Events that use the 2015 map end with event year 2019 and need data only up to 2021, so 2022 has no c2015 bands. Each file therefore has 23 dates × 5 bands = **115 bands**, not 161. EE cost: 79.2 EECU-h actual vs 119.1 estimated (0.67x; the estimate assumed 7 bands); no task failed; wall time 10.1 h. December total (completed tasks only): 971.8 EECU-h of 1,000, so no task ran in restricted mode. Checks A–N were run on all 189 rectangles.
+
+| Check | 2022 result |
+|---|---|
+| A, B, C, D, E, G, L | All pass. No rectangle has a flagged exact zero; the cropland bands (c2019) show no shift against the local 5 km cropland shares. |
+| F Tiling | Four flags, all **known false positives**, which flag every year: r062 (1.86), r073 (2.15), r097 (2.52) and r134 (1.74). No new flag, so no follow-up was needed. |
+| I Overlap | Not applicable (the independent Kenya export exists only for 2014). |
+| J | 395,859 EVI values with good_pct stored as 0 (2021: 362,152), about 5% above the 2014–2021 range (352,912–376,257). The follow-up below shows that these are rounding cases (stored 0, never missing), and that the excess comes from fewer observations in 2022, mainly the October 2022 MODIS data gap. Never missing in the other direction (good_pct > 0 with EVI missing: 0 of 88,854,932). The cropland counts cover one epoch and so are about half of 2021's two-epoch counts: 908,864 evi_cropw values with cropw_sum stored as 0 (of 40,952,704); 8,589 cell-dates exceed good_pct × 466; 69,452 exceed cell cropland share. Never missing in the other direction. |
+| K | 619,149 pure cropland cell-dates (one epoch; 2021: 1,316,361 over two): mean difference 0.0012; none over 0.05. |
+| M Seams | 139 edges: median 0.99 (p10–p90 0.80–1.15), maximum 1.48; **no edge over 1.5** (none flagged, so no follow-up). |
+| N Clear sky | Close to 2021 (e.g. 7.0 at 70–80°N, 16.6 at 50–60°N, 22.4 at 10–20°N, 20.3 at 50–60°S; 2021: 6.9, 16.6, 22.5, 20.5). The 70–80°N band (2,434 cells, almost no cropland) has 8.2% of cells with no clear date (2021: 4.3%, 2020: 6.8%). |
+
+J follow-up, 2022 (`qa_flag_followup.py goodzero --years 2014,...,2022`; report `qa/goodzero_2014-2022.txt`). good_pct is the rounded share of a cell's land pixels with good QA, so a stored 0 with EVI present means one or two good pixels out of ~466.
+
+| Test | Result |
+|---|---|
+| (1) Stored 0 or missing | All 395,859 are stored 0. No EVI value in any year 2014–2022 has good_pct missing or outside 0–100, and none has good_pct > 0 with EVI missing. The 2014–2022 counts equal the J counts of each year. |
+| (2) Low tail of good_pct | The whole low tail rises together. Per 1,000 EVI values, good_pct 0, 1, 2, 3, 4 and 5 are 1.08–1.10 times the 2014–2021 mean (other years: 0.95–1.03). A larger share of 2022 cell-dates have only a few good pixels; it is not a rounding change at 0. |
+| (3) Date, latitude, rectangle | Three dates exceed 1.3 times the usual zeros or fall below 0.97 times the usual EVI-present count. **16 October** has 21,575 zeros (median of 2014–2021: 11,899) and 3.85M EVI-present cell-dates (median 4.09M), lower than any other year. The deficit is worldwide: every latitude band from 60°N to 60°S, and 158 of 189 rectangles. **30 September**: 11,570 zeros (median 8,160), 4.07M EVI-present (median 4.14M); 135 of 189 rectangles. **9 May**: 9,953 zeros (median 7,654), concentrated at 0–30°N (largest deficit r065, Thailand), which looks like weather. No other date stands out, and per rectangle the excess is spread out (the largest is r012, centred near 60°E, 53°N: 31,209 zeros, 2,025 above its highest other year). |
+| (4) Clear dates per year | 96.1% of zeros are in cells with 12 or more clear dates in the year (2014–2021: 95.7–96.3%). They are not the polar cells of check N. |
+| (5) EVI and observation day | EVI of the zero cell-dates: 1st–99th percentiles −0.076 to 0.728, median 0.203 (2014–2021: medians 0.191–0.213); 6.8% below 0 (6.9–7.9%); the most frequent value (0.0000) is 0.05% of them. All observation days lie inside their composite window, as in every year. |
+
+**Cause: the Terra orbit change of October 2022.** NASA lowered Terra's orbit in October 2022, as part of its exit from the morning constellation; MODIS stopped acquiring data on day 283 (10 October) and returned to normal operations on 22 October, with forward processing from day 296 (23 October) ([NASA Earthdata, "Update: Terra constellation exit maneuvers"](https://www.earthdata.nasa.gov/data/alerts-outages/update-terra-constellation-exit-maneuvers)). Our files show this gap. On the 16 October composite (days 289–304), every cell's mean observation day is at least day 296 (offset from the composite start 7–15; 2014–2021: 0–15). On the 30 September composite (days 273–288), the latest is day 283 (offset 0–10; other years 0–15), and the share of cells observed in the last 6 days of the window falls from 21–25% to 2.7%. With fewer days in the window, fewer cells have enough clear pixels, so more cells end up with one or two. The values themselves look normal (test 5), so these are **not errors**, but two 2022 dates have shorter windows (Section 6). A separate MODIS processing hold from 1 December 2022 (geolocation code for the new orbit) delayed products but did not remove data ([LAADS DAAC alert](https://ladsweb.modaps.eosdis.nasa.gov/alerts-and-issues/171766)); the December composites are normal in our files (zeros 1.04–1.05 times the median).
+
+The QA scripts print NumPy "mean of empty slice" warnings for rectangles or edges with no valid cells (e.g. the 1–2 cell cropland comparisons that give r = nan). The same nan cases appear in the 2021 report. The warnings go to stderr, which the saved reports do not keep, so they were not recorded before.
+
+**Stitch.** All 189 rectangles pass the pre-checks. Read-back: 0 of 6,377,900 values differ; 0 of 300 outside-plan cells are not no data; 5,720,660 cells in plan (same plan mask as 2014–2021). Output: `stitched/grid_modis_terra_2022_comb_fix.tif`, 0.45 GB, 115 bands. `verify_stitched_tif.py`: every value of all 189 source rectangles (657,875,900 values) equals the GeoTIFF, the rectangle footprints equal the plan mask, and all 336 blocks × 115 bands read without error with every outside-plan value no data.
+
 ---
 
 ## 6. Known limitations (not bugs)
@@ -336,6 +366,7 @@ M follow-up, 2021 (`qa_flag_followup.py seam --years 2014,...,2021`):
 - **Rounding.** good_pct is stored as a whole percent and cropw_sum to 0.1 pixel. See J1–J3.
 - **Cropland maps are 4-yearly.** Each event uses the GLAD map from before its year for its whole window. The 2011 and 2015 bands agree closely (median absolute difference in evi_cropw ≤ 0.02 in every rectangle), and they differ where cropland changed.
 - **Composite dates.** Each MODIS date labels a 16-day window; pixels within a cell can come from different days. `doy` gives the cell's mean acquisition day.
+- **October 2022 MODIS gap.** Terra MODIS acquired no data between 10 and 22 October 2022 (orbit lowering; Section 5.12). In 2022 the 30 September composite covers only days 273–283 and the 16 October composite only days 296–304; they have about 2% and 6% fewer EVI-present cells than usual. After October 2022 Terra flies about 5 km lower, and its equator crossing time has drifted earlier since 2020. NASA reports no loss of product quality from the orbit change; analyses that compare levels across years should keep this in mind.
 - **High-latitude winter.** Above 70°N there are few clear dates (snow and polar night), but there is almost no cropland there.
 
 ## 7. Scripts and reproducibility
@@ -348,7 +379,7 @@ M follow-up, 2021 (`qa_flag_followup.py seam --years 2014,...,2021`):
 | `code/qa_rect_exports.py`, `code/qa_grid_extra.py` | Checks A–I and J–N |
 | `code/stitch_grid_year.py` | Stitch plus integrity checks; `--check-only` repeats the checks on existing outputs without writing |
 | `code/verify_stitched_tif.py` | Exhaustive comparison of the stitched GeoTIFF with every source rectangle |
-| `code/qa_flag_followup.py` | Follow-up of tiling (F) and seam (M) flags |
+| `code/qa_flag_followup.py` | Follow-up of tiling (F) and seam (M) flags, and of EVI with good_pct 0 (J; `goodzero`) |
 | `code/compare_rect_costs.py` | Actual vs estimated EECU per rectangle |
 
 **Stage logs.** Since 2026-12-15 every run of the QA, stitch and verify scripts appends an entry to a `log.md` (`code/stage_log.py`): `data/derived/satellite_grid/qa/log.md` for checks A–N, and `data/derived/satellite_grid/stitched/log.md` for stitch and verify. Each entry gives the command, the git commit, the versions of the input files (count, size, newest modification time), the counts, and any flags or failures. The QA scripts also save their full output next to the log (`qa/<task>_qa_rect.txt`, `qa/<task>_qa_extra.txt`). Terra 2014–2018 were stitched before the logs existed. Their entries were added on 2026-12-15 by re-running checks A–N, `stitch_grid_year.py --check-only` (the stitched files were not rewritten; their modification times in the log show when they were made) and `verify_stitched_tif.py` on the unchanged files.
