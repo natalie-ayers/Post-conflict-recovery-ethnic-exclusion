@@ -2,6 +2,7 @@
 
     python code/checksum_raw_grid.py                      # every year folder in data/derived/satellite_grid/raw/
     python code/checksum_raw_grid.py --years 2021,2022
+    python code/checksum_raw_grid.py --compare-drive listing.csv [listing2.csv ...]
 
 Writes data/raw_grid_checksums.csv (tracked in git): one row per raw rectangle file with
   task, year, rect, file, bytes, md5, sha256, modified (UTC).
@@ -12,6 +13,11 @@ Rows for files no longer on disk are kept (the CSV is the record after the local
 whose checksum differs from its recorded row is a failure: the script stops, writes FAILED to the log, and changes nothing.
 Each year must hold one file per plan rectangle (189); a missing or extra file is also a failure.
 Appends an entry to data/log.md (CLAUDE.md rule 5).
+
+--compare-drive: check a listing of the Google Drive copies (CSV with columns year, title, fileSize; e.g. from the Drive
+connector or the Drive API) against the recorded rows: every recorded file present once per year, with the recorded
+size; no extra files. With md5 in the listing (column md5Checksum), md5 is compared too. Exits 1 and logs FAILED on any
+difference. Reads only the listing and data/raw_grid_checksums.csv; changes nothing.
 """
 import argparse
 import datetime as dt
@@ -47,7 +53,10 @@ def digest(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--years", help="comma list (default: every year folder present)")
+    ap.add_argument("--compare-drive", nargs="+", metavar="CSV", help="compare Drive listing(s) with the recorded rows")
     a = ap.parse_args()
+    if a.compare_drive:
+        return compare_drive(a.compare_drive)
     years = a.years.split(",") if a.years else sorted(p.name for p in RAW.glob("[0-9][0-9][0-9][0-9]") if p.is_dir())
     plan_ids = {r["id"] for r in json.loads(PLAN.read_text())["rectangles"]}
     old = pd.read_csv(OUT, dtype=str) if OUT.exists() else pd.DataFrame(columns=COLS)
@@ -101,6 +110,50 @@ def main():
     print("\n".join(counts[-2:]))
     append_log(DATA, "Checksums of raw grid exports", "data/raw_grid_checksums.csv", counts=counts, inputs=inputs,
                outputs=[files_version("checksums", [OUT])])
+
+
+def compare_drive(paths):
+    rec = pd.read_csv(OUT, dtype=str)
+    drv = pd.concat([pd.read_csv(p, dtype=str) for p in paths], ignore_index=True)
+    drv["file"] = drv["year"].str.strip() + "/" + drv["title"].str.strip()
+    problems, counts = [], []
+    if "trashed" in drv:
+        t = drv[drv.trashed.str.lower().eq("true")]
+        problems += [f"{f}: trashed on Drive" for f in t.file]
+    dup = drv[drv.duplicated("file", keep=False)]
+    problems += [f"{f}: {n} copies on Drive" for f, n in dup.file.value_counts().items()]
+    d = drv.drop_duplicates("file").set_index("file")
+    r = rec.set_index("file")
+    years = sorted(set(drv.year.str.strip()))
+    for y in years:
+        ry = r[r.year == y]
+        dy = d[d.year.str.strip() == y]
+        missing, extra = sorted(set(ry.index) - set(dy.index)), sorted(set(dy.index) - set(ry.index))
+        both = sorted(set(ry.index) & set(dy.index))
+        size_bad = [f for f in both if str(dy.at[f, "fileSize"]).strip() != ry.at[f, "bytes"]]
+        md5_n = md5_bad = 0
+        if "md5Checksum" in d:
+            have = [f for f in both if isinstance(dy.at[f, "md5Checksum"], str) and dy.at[f, "md5Checksum"]]
+            md5_n = len(have)
+            md5_bad = [f for f in have if dy.at[f, "md5Checksum"].strip() != ry.at[f, "md5"]]
+            problems += [f"{f}: md5 differs" for f in md5_bad]
+            md5_bad = len(md5_bad)
+        problems += [f"{f}: missing on Drive" for f in missing] + [f"{f}: on Drive, not recorded" for f in extra]
+        problems += [f"{f}: size on Drive {dy.at[f, 'fileSize']} vs recorded {ry.at[f, 'bytes']}" for f in size_bad]
+        counts.append(f"{y}: recorded {len(ry)}, on Drive {len(dy)}, matched by name {len(both)}, size equal "
+                      f"{len(both) - len(size_bad)}" + (f", md5 checked {md5_n} (differ {md5_bad})" if md5_n else ", md5 not in listing"))
+        print(counts[-1])
+    not_listed = sorted(set(rec.year) - set(years))
+    if not_listed:
+        counts.append(f"recorded years not in the listing (not checked): {', '.join(not_listed)}")
+        print(counts[-1])
+    for p_ in problems[:50]:
+        print("FAILED:", p_)
+    append_log(DATA, "Compare Drive copies with raw grid checksums", "data/raw_grid_checksums.csv", counts=counts,
+               warnings=problems, inputs=[f"Drive listing: {", ".join(str(x) for x in paths)}", files_version("checksums", [OUT])],
+               status="FAILED" if problems else "OK")
+    if problems:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
