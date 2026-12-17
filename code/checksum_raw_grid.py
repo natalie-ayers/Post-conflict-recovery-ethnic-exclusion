@@ -96,7 +96,7 @@ def main():
     out = pd.DataFrame(rows + kept, columns=COLS).sort_values(["year", "rect"])
     out.to_csv(OUT, index=False)
     counts += [f"rows written: {len(out):,} ({len(rows):,} checked on disk: {n_same:,} matched the recorded checksum, "
-               f"{n_new:,} new; {len(kept):,} kept from earlier runs for files no longer on disk)",
+               f"{n_new:,} new; {len(kept):,} kept from earlier runs, not checked in this run: other years or files no longer on disk)",
                f"years in the file: {', '.join(sorted(out.year.unique()))}"]
     print("\n".join(counts[-2:]))
     append_log(DATA, "Checksums of raw grid exports", "data/raw_grid_checksums.csv", counts=counts, inputs=inputs,
