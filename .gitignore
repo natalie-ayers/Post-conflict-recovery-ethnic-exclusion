@@ -13,3 +13,5 @@ data/**
 # Data documentation required by CLAUDE.md rule 6 (tracked)
 !data/README.md
 !data/manifest.csv
+# Checksums of the raw grid exports (local copies may be deleted; originals on Google Drive)
+!data/raw_grid_checksums.csv
